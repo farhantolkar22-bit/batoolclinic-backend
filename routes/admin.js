@@ -1,0 +1,272 @@
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const CLINIC = require('../config/clinic');
+const Appointment = require('../models/Appointment');
+const { ACTIVE_STATUSES, createAppointment, BookingError } = require('../lib/booking');
+const { checkDate, nowIST, buildSlots, format12 } = require('../lib/schedule');
+const { isMemoryFallback, memoryStore } = require('../lib/db');
+const { createWhatsAppLinks } = require('../services/notification');
+
+const router = express.Router();
+
+const JWT_SECRET = process.env.JWT_SECRET || 'batool_clinic_secure_jwt_secret_key_2026';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || CLINIC.contact.email).toLowerCase().trim();
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'batoolclinic';
+
+/**
+ * Authentication Middleware
+ */
+function authMiddleware(req, res, next) {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ ok: false, error: 'Authorization token missing. Please sign in.' });
+  }
+
+  const token = authHeader.split(' ')[1];
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    req.admin = decoded;
+    next();
+  } catch (err) {
+    return res.status(401).json({ ok: false, error: 'Session expired or invalid key. Please sign in again.' });
+  }
+}
+
+/**
+ * Admin Login
+ */
+router.post('/login', (req, res) => {
+  const { email, password } = req.body || {};
+
+  const inputEmail = String(email || '').trim().toLowerCase();
+  const inputPassword = String(password || '').trim();
+
+  if (inputEmail !== ADMIN_EMAIL || inputPassword !== ADMIN_PASSWORD) {
+    return res.status(401).json({ ok: false, error: 'Invalid email address or password.' });
+  }
+
+  const token = jwt.sign(
+    { email: ADMIN_EMAIL, role: 'doctor_admin', clinic: CLINIC.name },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+
+  res.json({
+    ok: true,
+    message: 'Welcome back, Dr. Rahatwilkar.',
+    token,
+    doctor: {
+      name: CLINIC.doctor.name,
+      email: ADMIN_EMAIL,
+      phone: CLINIC.contact.phoneDisplay,
+      regNo: CLINIC.doctor.regNo
+    }
+  });
+});
+
+/**
+ * Verify active session
+ */
+router.get('/me', authMiddleware, (req, res) => {
+  res.json({
+    ok: true,
+    admin: req.admin,
+    doctor: {
+      name: CLINIC.doctor.name,
+      email: ADMIN_EMAIL,
+      phone: CLINIC.contact.phoneDisplay,
+      regNo: CLINIC.doctor.regNo
+    }
+  });
+});
+
+/**
+ * Day appointments list & live counters
+ */
+router.get('/appointments', authMiddleware, async (req, res, next) => {
+  try {
+    const date = String(req.query.date || nowIST().dateISO);
+    const dateCheck = checkDate(date);
+    if (!dateCheck.ok && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return res.status(400).json({ ok: false, error: 'Invalid date parameter.' });
+    }
+
+    let rows = [];
+
+    if (isMemoryFallback()) {
+      for (const appt of memoryStore.appointments.values()) {
+        if (appt.date === date) {
+          rows.push({ ...appt });
+        }
+      }
+      rows.sort((a, b) => a.startTime.localeCompare(b.startTime));
+    } else {
+      rows = await Appointment.find({ date }).sort({ startTime: 1 }).lean();
+    }
+
+    const counts = { total: rows.length, booked: 0, completed: 0, cancelled: 0, noShow: 0 };
+    for (const r of rows) {
+      if (r.status === 'booked') counts.booked += 1;
+      if (r.status === 'completed') counts.completed += 1;
+      if (r.status === 'cancelled') counts.cancelled += 1;
+      if (r.status === 'no-show') counts.noShow += 1;
+    }
+
+    const totalSlots = buildSlots().length;
+    const occupied = counts.booked + counts.completed + counts.noShow;
+    const freeSlots = Math.max(totalSlots - occupied, 0);
+
+    res.json({
+      ok: true,
+      date,
+      counts,
+      freeSlots,
+      totalDailySlots: totalSlots,
+      appointments: rows.map((r) => {
+        const id = String(r._id || r.reference);
+        const wa = createWhatsAppLinks(r);
+        return {
+          id,
+          reference: r.reference,
+          name: r.name,
+          phone: r.phone,
+          email: r.email || '',
+          age: r.age,
+          gender: r.gender,
+          reason: r.reason || '',
+          date: r.date,
+          startTime: r.startTime,
+          endTime: r.endTime,
+          timeLabel: format12(r.startTime),
+          session: r.session,
+          tokenNumber: r.tokenNumber,
+          status: r.status,
+          source: r.source || 'online',
+          notes: r.notes || '',
+          patientWhatsAppUrl: wa.patientWhatsAppUrl,
+          createdAt: r.createdAt
+        };
+      })
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Update appointment status (Done, No-show, Cancelled, Restored)
+ */
+router.patch('/appointments/:id', authMiddleware, async (req, res, next) => {
+  try {
+    const { status, notes } = req.body || {};
+    if (!['booked', 'completed', 'cancelled', 'no-show'].includes(status)) {
+      return res.status(400).json({ ok: false, error: 'Invalid appointment status requested.' });
+    }
+
+    const id = req.params.id;
+
+    if (isMemoryFallback()) {
+      let found = null;
+      for (const [key, appt] of memoryStore.appointments.entries()) {
+        if (String(appt._id) === id || appt.reference === id) {
+          appt.status = status;
+          if (typeof notes === 'string') appt.notes = notes.slice(0, 500);
+          memoryStore.appointments.set(key, appt);
+          found = appt;
+          break;
+        }
+      }
+      if (!found) {
+        return res.status(404).json({ ok: false, error: 'Appointment not found.' });
+      }
+      return res.json({ ok: true, appointment: { id, status: found.status } });
+    }
+
+    const update = { status };
+    if (typeof notes === 'string') update.notes = notes.slice(0, 500);
+
+    const updated = await Appointment.findByIdAndUpdate(id, { $set: update }, { new: true }).lean();
+    if (!updated) {
+      return res.status(404).json({ ok: false, error: 'Appointment not found in database.' });
+    }
+
+    res.json({ ok: true, appointment: { id: String(updated._id), status: updated.status } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Add Walk-In Patient Appointment from Desk
+ */
+router.post('/appointments', authMiddleware, async (req, res, next) => {
+  try {
+    const appt = await createAppointment({ ...(req.body || {}), source: 'walk-in' });
+    res.status(201).json({ ok: true, message: 'Walk-in appointment booked.', appointment: appt });
+  } catch (err) {
+    if (err instanceof BookingError) {
+      return res.status(err.status).json({ ok: false, error: err.message });
+    }
+    next(err);
+  }
+});
+
+/**
+ * Search active patient records by name or mobile number
+ */
+router.get('/search', authMiddleware, async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (q.length < 3) {
+      return res.status(400).json({ ok: false, error: 'Type at least 3 characters to search.' });
+    }
+
+    let results = [];
+
+    if (isMemoryFallback()) {
+      const qLower = q.toLowerCase();
+      const digits = q.replace(/\D/g, '');
+      for (const appt of memoryStore.appointments.values()) {
+        const matchesName = appt.name.toLowerCase().includes(qLower);
+        const matchesPhone = digits && appt.phone.includes(digits);
+        const matchesRef = appt.reference.toLowerCase().includes(qLower);
+        if (matchesName || matchesPhone || matchesRef) {
+          results.push(appt);
+        }
+      }
+      results.sort((a, b) => b.date.localeCompare(a.date));
+      results = results.slice(0, 25);
+    } else {
+      const digits = q.replace(/\D/g, '');
+      const filter = digits.length >= 4
+        ? { phone: new RegExp(digits.slice(-10)) }
+        : { name: new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') };
+
+      results = await Appointment.find({ ...filter, status: { $in: ACTIVE_STATUSES } })
+        .sort({ date: -1, startTime: -1 })
+        .limit(25)
+        .lean();
+    }
+
+    res.json({
+      ok: true,
+      results: results.map((r) => ({
+        id: String(r._id || r.reference),
+        reference: r.reference,
+        name: r.name,
+        phone: r.phone,
+        date: r.date,
+        startTime: r.startTime,
+        timeLabel: format12(r.startTime),
+        status: r.status,
+        tokenNumber: r.tokenNumber,
+        reason: r.reason || ''
+      }))
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+

@@ -1,0 +1,152 @@
+const express = require('express');
+const rateLimit = require('express-rate-limit');
+const CLINIC = require('../config/clinic');
+const {
+  checkDate,
+  availabilityFor,
+  nowIST,
+  addDays,
+  buildSlots
+} = require('../lib/schedule');
+const {
+  BookingError,
+  createAppointment,
+  findByReference,
+  cancelByReference,
+  takenSlots,
+  publicView
+} = require('../lib/booking');
+const { getStatus } = require('../lib/db');
+
+const router = express.Router();
+
+// Rate limiter for appointment creation (security against automated spam)
+const bookingLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many booking attempts from this network. Please wait a few moments or call the clinic.' }
+});
+
+router.get('/health', (req, res) => {
+  const dbStatus = getStatus();
+  res.json({
+    ok: true,
+    service: `${CLINIC.name} API`,
+    db: dbStatus,
+    time: new Date().toISOString()
+  });
+});
+
+router.get('/config', (req, res) => {
+  const now = nowIST();
+  res.json({
+    ok: true,
+    clinic: {
+      name: CLINIC.name,
+      tagline: CLINIC.tagline,
+      doctor: CLINIC.doctor,
+      contact: CLINIC.contact,
+      address: CLINIC.address,
+      mapCoordinates: CLINIC.mapCoordinates,
+      specialties: CLINIC.specialties
+    },
+    booking: {
+      slotMinutes: CLINIC.slotMinutes,
+      sessions: CLINIC.sessions,
+      lunchBreak: CLINIC.lunchBreak,
+      closedWeekdays: CLINIC.closedWeekdays,
+      maxAdvanceDays: CLINIC.maxAdvanceDays,
+      leadTimeMinutes: CLINIC.leadTimeMinutes,
+      holidays: CLINIC.holidays,
+      today: now.dateISO,
+      minDate: now.dateISO,
+      maxDate: addDays(now.dateISO, CLINIC.maxAdvanceDays),
+      totalDailySlots: buildSlots().length
+    }
+  });
+});
+
+router.get('/slots', async (req, res, next) => {
+  try {
+    const date = String(req.query.date || nowIST().dateISO);
+
+    const dateCheck = checkDate(date);
+    if (!dateCheck.ok) {
+      return res.status(400).json({ ok: false, error: dateCheck.message });
+    }
+
+    const taken = await takenSlots(date);
+    const slots = availabilityFor(date, taken);
+
+    res.json({
+      ok: true,
+      date,
+      slotMinutes: CLINIC.slotMinutes,
+      sessions: CLINIC.sessions,
+      lunchBreak: CLINIC.lunchBreak,
+      slots,
+      availableCount: slots.filter((s) => s.available).length,
+      totalCount: slots.length
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/appointments', bookingLimiter, async (req, res, next) => {
+  try {
+    const result = await createAppointment(req.body || {});
+    res.status(201).json({
+      ok: true,
+      message: 'Appointment successfully confirmed at Batool Clinic.',
+      appointment: result,
+      whatsAppLinks: result.whatsAppLinks
+    });
+  } catch (err) {
+    if (err instanceof BookingError) {
+      return res.status(err.status).json({ ok: false, error: err.message });
+    }
+    next(err);
+  }
+});
+
+router.get('/appointments/:reference', async (req, res, next) => {
+  try {
+    const appt = await findByReference(req.params.reference);
+    if (!appt) {
+      return res.status(404).json({ ok: false, error: 'No appointment found with reference: ' + req.params.reference });
+    }
+
+    const inputPhone = String(req.query.phone || '').replace(/\D/g, '').slice(-10);
+    const savedPhone = String(appt.phone || '').replace(/\D/g, '').slice(-10);
+
+    if (!inputPhone || inputPhone !== savedPhone) {
+      return res.status(403).json({ ok: false, error: 'Mobile number does not match this appointment reference.' });
+    }
+
+    res.json({ ok: true, appointment: publicView(appt) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/appointments/:reference/cancel', async (req, res, next) => {
+  try {
+    const appt = await cancelByReference(req.params.reference, (req.body || {}).phone);
+    res.json({
+      ok: true,
+      message: 'Appointment cancelled. The time slot has been reopened for other patients.',
+      appointment: publicView(appt)
+    });
+  } catch (err) {
+    if (err instanceof BookingError) {
+      return res.status(err.status).json({ ok: false, error: err.message });
+    }
+    next(err);
+  }
+});
+
+module.exports = router;
+
