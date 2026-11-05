@@ -11,9 +11,9 @@ const appointmentSchema = new mongoose.Schema(
     reason: { type: String, trim: true, maxlength: 300, default: '' },
 
     date: { type: String, required: true, index: true }, // YYYY-MM-DD
-    startTime: { type: String, required: true },         // HH:MM
-    endTime: { type: String, required: true },           // HH:MM
-    session: { type: String, enum: ['morning', 'evening'], required: true },
+    startTime: { type: String, default: '09:30' },       // HH:MM
+    endTime: { type: String, default: '14:00' },         // HH:MM
+    session: { type: String, enum: ['morning', 'evening'], default: 'morning', required: true, index: true },
 
     tokenNumber: { type: Number, required: true },
 
@@ -30,16 +30,9 @@ const appointmentSchema = new mongoose.Schema(
   { timestamps: true, versionKey: false }
 );
 
-// Prevent double bookings on active statuses
-appointmentSchema.index(
-  { date: 1, startTime: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { status: { $in: ['booked', 'completed', 'no-show'] } }
-  }
-);
-
-appointmentSchema.index({ date: 1, startTime: 1, status: 1 });
+// Indexes for fast querying by date and session
+appointmentSchema.index({ date: 1, session: 1, status: 1 });
+appointmentSchema.index({ createdAt: -1 });
 
 module.exports = mongoose.model('Appointment', appointmentSchema);
 

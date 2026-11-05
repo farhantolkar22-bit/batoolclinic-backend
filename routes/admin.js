@@ -8,6 +8,15 @@ const { isMemoryFallback, memoryStore } = require('../lib/db');
 const { createWhatsAppLinks } = require('../services/notification');
 
 const router = express.Router();
+const rateLimit = require('express-rate-limit');
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { ok: false, error: 'Too many login attempts. Access temporarily locked for 15 minutes.' }
+});
 
 const JWT_SECRET = process.env.JWT_SECRET || 'batool_clinic_secure_jwt_secret_key_2026';
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || CLINIC.contact.email).toLowerCase().trim();
@@ -35,7 +44,7 @@ function authMiddleware(req, res, next) {
 /**
  * Admin Login
  */
-router.post('/login', (req, res) => {
+router.post('/login', loginLimiter, (req, res) => {
   const { email, password } = req.body || {};
 
   const inputEmail = String(email || '').trim().toLowerCase();
