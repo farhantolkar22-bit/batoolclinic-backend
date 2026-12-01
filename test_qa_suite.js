@@ -1,14 +1,14 @@
 const http = require('http');
+const env = require('./config/env');
 const Appointment = require('./models/Appointment');
 const Counter = require('./models/Counter');
 const { isMemoryFallback } = require('./lib/db');
 const CLINIC = require('./config/clinic');
 const { nowIST, checkDate, addDays, weekdayOf } = require('./lib/schedule');
-const { createWhatsAppLinks, sendBookingEmail } = require('./services/notification');
+const { createWhatsAppLinks } = require('./services/notification');
+const { start } = require('./server');
 
-// We will launch server.js on port 5098 so testing does not conflict with any port 5000 process
-process.env.PORT = '5098';
-
+let activePort = 0;
 let testResults = [];
 
 function recordTest(category, testName, passed, details = '') {
@@ -30,8 +30,8 @@ function request(method, path, body = null, headers = {}) {
 
     const req = http.request(
       {
-        hostname: 'localhost',
-        port: 5098,
+        hostname: '127.0.0.1',
+        port: activePort,
         path,
         method,
         headers: reqHeaders
@@ -81,17 +81,9 @@ async function runQASuite() {
   console.log('🧪 STARTING PHASE 4.1 AUTOMATED QA TEST SUITE - BATOOL CLINIC');
   console.log('================================================================\n');
 
-  // Launch server directly
-  require('./server.js');
-
-  // Wait for server and MongoDB Atlas handshake to finish (up to 10s)
-  for (let i = 0; i < 20; i++) {
-    try {
-      const probe = await request('GET', '/api/health');
-      if (probe.status === 200) break;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 500));
-  }
+  // Launch server on an ephemeral OS-assigned port (no hardcoded test port)
+  const server = await start(0);
+  activePort = server.address().port;
 
   let createdReference = null;
   const createdRefs = [];
@@ -273,7 +265,8 @@ async function runQASuite() {
     // CATEGORY 5: EMAIL & NOTIFICATION TESTING (Section 6)
     // -------------------------------------------------------------
     const waLinks = validBooking.data?.whatsAppLinks;
-    recordTest('5. Notifications', 'WhatsApp doctor link generated', !!waLinks?.doctorWhatsAppUrl && waLinks.doctorWhatsAppUrl.includes('918779622311'));
+    const expectedDoctorPhone = env.doctorWhatsApp || CLINIC.contact.phone.replace(/\D/g, '');
+    recordTest('5. Notifications', 'WhatsApp doctor link generated', !!waLinks?.doctorWhatsAppUrl && waLinks.doctorWhatsAppUrl.includes(expectedDoctorPhone));
     recordTest('5. Notifications', 'WhatsApp patient link generated', !!waLinks?.patientWhatsAppUrl && waLinks.patientWhatsAppUrl.includes(testPatientPhone));
     recordTest('5. Notifications', 'WhatsApp message contains patient name and complaint', waLinks?.textSummary?.includes('Zoya Fatima Khan') && waLinks?.textSummary?.includes('Persistent dry cough'));
 
@@ -322,15 +315,15 @@ async function runQASuite() {
 
     // 3. Admin login with invalid credentials
     const badLoginRes = await request('POST', '/api/admin/login', {
-      email: 'dr.mohammed999777@gmail.com',
+      email: env.adminEmail,
       password: 'wrongpassword'
     });
     recordTest('7. Admin Management', 'Admin login with wrong password returns 401 Invalid credentials', badLoginRes.status === 401);
 
     // 4. Admin login with valid credentials
     const validLoginRes = await request('POST', '/api/admin/login', {
-      email: 'dr.mohammed999777@gmail.com',
-      password: 'batoolclinic'
+      email: env.adminEmail,
+      password: env.adminPassword
     });
     recordTest('7. Admin Management', 'Admin login with valid credentials returns 200 & JWT token', validLoginRes.status === 200 && !!validLoginRes.data?.token);
 
@@ -340,7 +333,7 @@ async function runQASuite() {
 
       // 5. Admin verify session (/me)
       const meRes = await request('GET', '/api/admin/me', null, authHeader);
-      recordTest('7. Admin Management', 'Admin verify /me returns doctor profile', meRes.status === 200 && meRes.data.doctor.email === 'dr.mohammed999777@gmail.com');
+      recordTest('7. Admin Management', 'Admin verify /me returns doctor profile', meRes.status === 200 && meRes.data.doctor.email === env.adminEmail);
 
       // 6. Admin retrieve day schedule
       const daySchedule = await request('GET', `/api/admin/appointments?date=${testDate}`, null, authHeader);

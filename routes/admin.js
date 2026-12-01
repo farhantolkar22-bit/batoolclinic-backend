@@ -1,6 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
+const env = require('../config/env');
 const CLINIC = require('../config/clinic');
 const Appointment = require('../models/Appointment');
 const { ACTIVE_STATUSES, createAppointment, BookingError } = require('../lib/booking');
@@ -19,9 +20,9 @@ const loginLimiter = rateLimit({
   message: { ok: false, error: 'Too many login attempts. Access temporarily locked for 15 minutes.' }
 });
 
-const JWT_SECRET = process.env.JWT_SECRET || 'batool_clinic_secure_jwt_secret_key_2026';
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || CLINIC.contact.email).toLowerCase().trim();
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'batoolclinic';
+const JWT_SECRET = env.jwtSecret;
+const ADMIN_EMAIL = env.adminEmail;
+const ADMIN_PASSWORD = env.adminPassword;
 
 /**
  * Authentication Middleware

@@ -1,17 +1,17 @@
 const nodemailer = require('nodemailer');
+const env = require('../config/env');
 const CLINIC = require('../config/clinic');
-const { format12 } = require('../lib/schedule');
 
-// Configure transporter
+// Configure transporter from environment variables
 let transporter = null;
-if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+if (env.smtp.host && env.smtp.user && env.smtp.pass) {
   transporter = nodemailer.createTransport({
-    host: process.env.SMTP_HOST,
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: process.env.SMTP_SECURE === 'true',
+    host: env.smtp.host,
+    port: env.smtp.port,
+    secure: env.smtp.secure,
     auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS
+      user: env.smtp.user,
+      pass: env.smtp.pass
     }
   });
 }
@@ -20,7 +20,7 @@ if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
  * Generate formatted WhatsApp message and direct Click-to-Chat URL
  */
 function createWhatsAppLinks(appointment) {
-  const doctorPhone = '918779622311';
+  const doctorPhone = env.doctorWhatsApp || CLINIC.contact.phone.replace(/\D/g, '');
   const patientPhone = appointment.phone.startsWith('91') ? appointment.phone : `91${appointment.phone}`;
   const sessionLabel = appointment.session === 'evening' 
     ? 'Evening OPD (4:00 PM – 8:30 PM)' 
@@ -64,9 +64,11 @@ async function sendBookingEmail(appointment) {
     : 'Morning OPD (9:30 AM – 2:00 PM)';
   const waLinks = createWhatsAppLinks(appointment);
 
+  const fromAddress = env.smtp.from || `"${CLINIC.name} System" <${env.smtp.user || env.adminEmail}>`;
+
   const doctorMailContent = {
-    from: `"Batool Clinic System" <${process.env.SMTP_USER || 'no-reply@batoolclinic.in'}>`,
-    to: CLINIC.contact.email,
+    from: fromAddress,
+    to: env.adminEmail,
     subject: `🔔 New Appointment #${appointment.tokenNumber}: ${appointment.name} (${appointment.date} - ${sessionLabel})`,
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 12px; overflow: hidden;">
@@ -108,22 +110,22 @@ async function sendBookingEmail(appointment) {
 
       if (appointment.email) {
         await transporter.sendMail({
-          from: `"Batool Clinic" <${process.env.SMTP_USER}>`,
+          from: fromAddress,
           to: appointment.email,
           subject: `Your Appointment is Confirmed: Token #${appointment.tokenNumber} (Batool Clinic)`,
           html: `
             <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0e0e0; border-radius: 12px; padding: 24px;">
               <h2 style="color: #235347; margin-top: 0;">Appointment Confirmed!</h2>
               <p>Dear ${appointment.name},</p>
-              <p>Your appointment with <strong>Dr. Mohammad Amanulla Rahatwilkar</strong> has been scheduled successfully.</p>
+              <p>Your appointment with <strong>${CLINIC.doctor.name}</strong> has been scheduled successfully.</p>
               <ul>
                 <li><strong>Token Number:</strong> #${appointment.tokenNumber}</li>
                 <li><strong>Reference ID:</strong> ${appointment.reference}</li>
                 <li><strong>Date:</strong> ${appointment.date}</li>
-                <li><strong>Time:</strong> ${timeFormatted}</li>
-                <li><strong>Address:</strong> Near Apla Bazaar, beside Sangeeta Milk Dairy, Gandhi Chowk, Nagothane</li>
+                <li><strong>Session:</strong> ${sessionLabel}</li>
+                <li><strong>Address:</strong> ${CLINIC.address.full}</li>
               </ul>
-              <p>If you have questions or need to reschedule, please call <strong>+91 87796 22311</strong>.</p>
+              <p>If you have questions or need to reschedule, please call <strong>${CLINIC.contact.phoneDisplay}</strong>.</p>
             </div>
           `
         });
