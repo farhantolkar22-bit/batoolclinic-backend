@@ -46,7 +46,7 @@ function createWhatsAppLinks(appointment) {
   const messageForDoctor = `*NEW PATIENT APPOINTMENT - BATOOL CLINIC*
 Patient Name: ${appointment.name}
 Mobile: +91 ${appointment.phone}
-${appointment.age ? `Age: ${appointment.age} yrs` : ''}${appointment.gender ? ` | Gender: ${appointment.gender}` : ''}
+${appointment.email ? `Email: ${appointment.email}\n` : ''}${appointment.age ? `Age: ${appointment.age} yrs` : ''}${appointment.gender ? ` | Gender: ${appointment.gender}` : ''}
 Date: ${appointment.date}
 Session: ${sessionLabel}
 Problem / Complaint: ${appointment.reason || 'General Consultation'}
@@ -82,6 +82,7 @@ async function sendBookingEmail(appointment) {
 
   const safeName = escapeHtml(appointment.name);
   const safePhone = escapeHtml(appointment.phone);
+  const safeEmail = escapeHtml(appointment.email || '');
   const safeAgeGender = `${appointment.age ? `${escapeHtml(appointment.age)} yrs` : 'Not specified'} / ${escapeHtml(appointment.gender || 'Not specified')}`;
   const safeReason = escapeHtml(appointment.reason || 'General checkup');
   const safeSource = escapeHtml(appointment.source || 'online');
@@ -104,6 +105,7 @@ async function sendBookingEmail(appointment) {
         <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 20px;">
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Patient Name:</td><td style="padding: 10px 0; font-weight: bold; color: #111;">${safeName}</td></tr>
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Mobile:</td><td style="padding: 10px 0;"><a href="tel:+91${safePhone}">+91 ${safePhone}</a></td></tr>
+          <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Email:</td><td style="padding: 10px 0;">${safeEmail ? `<a href="mailto:${safeEmail}">${safeEmail}</a>` : 'Not provided'}</td></tr>
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Age / Gender:</td><td style="padding: 10px 0;">${safeAgeGender}</td></tr>
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Consultation Reason:</td><td style="padding: 10px 0; color: #d62a2a; font-weight: bold;">${safeReason}</td></tr>
           <tr><td style="padding: 10px 0; color: #666;">Booking Source:</td><td style="padding: 10px 0;">${safeSource}</td></tr>
