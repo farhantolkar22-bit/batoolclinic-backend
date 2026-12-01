@@ -313,10 +313,11 @@ async function runQASuite() {
     const fakeTokenRes = await request('GET', '/api/admin/appointments', null, { Authorization: 'Bearer fake_invalid_jwt_token' });
     recordTest('7. Admin Management', 'Accessing /api/admin/appointments with forged token returns 401 Unauthorized', fakeTokenRes.status === 401);
 
-    // 3. Admin login with invalid credentials
+    // 3. Admin login with invalid credentials (computed dynamically, guaranteed invalid)
+    const invalidAttempt = `${env.adminPassword}_invalid_${Date.now()}`;
     const badLoginRes = await request('POST', '/api/admin/login', {
       email: env.adminEmail,
-      password: 'wrongpassword'
+      password: invalidAttempt
     });
     recordTest('7. Admin Management', 'Admin login with wrong password returns 401 Invalid credentials', badLoginRes.status === 401);
 
