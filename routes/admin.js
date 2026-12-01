@@ -1,5 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
 const CLINIC = require('../config/clinic');
 const Appointment = require('../models/Appointment');
 const { ACTIVE_STATUSES, createAppointment, BookingError } = require('../lib/booking');
@@ -194,7 +195,9 @@ router.patch('/appointments/:id', authMiddleware, async (req, res, next) => {
     const update = { status };
     if (typeof notes === 'string') update.notes = notes.slice(0, 500);
 
-    const updated = await Appointment.findByIdAndUpdate(id, { $set: update }, { new: true }).lean();
+    const updated = mongoose.isValidObjectId(id)
+      ? await Appointment.findByIdAndUpdate(id, { $set: update }, { new: true }).lean()
+      : await Appointment.findOneAndUpdate({ reference: id }, { $set: update }, { new: true }).lean();
     if (!updated) {
       return res.status(404).json({ ok: false, error: 'Appointment not found in database.' });
     }
@@ -247,9 +250,10 @@ router.get('/search', authMiddleware, async (req, res, next) => {
       results = results.slice(0, 25);
     } else {
       const digits = q.replace(/\D/g, '');
+      const escaped = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       const filter = digits.length >= 4
         ? { phone: new RegExp(digits.slice(-10)) }
-        : { name: new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') };
+        : { $or: [{ name: escaped }, { reference: escaped }] };
 
       results = await Appointment.find({ ...filter, status: { $in: ACTIVE_STATUSES } })
         .sort({ date: -1, startTime: -1 })

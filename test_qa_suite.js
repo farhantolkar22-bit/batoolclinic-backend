@@ -1,4 +1,7 @@
 const http = require('http');
+const Appointment = require('./models/Appointment');
+const Counter = require('./models/Counter');
+const { isMemoryFallback } = require('./lib/db');
 const CLINIC = require('./config/clinic');
 const { nowIST, checkDate, addDays, weekdayOf } = require('./lib/schedule');
 const { createWhatsAppLinks, sendBookingEmail } = require('./services/notification');
@@ -81,12 +84,20 @@ async function runQASuite() {
   // Launch server directly
   require('./server.js');
 
-  // Allow server 2 seconds to initialize DB & port
-  await new Promise((r) => setTimeout(r, 2000));
+  // Wait for server and MongoDB Atlas handshake to finish (up to 10s)
+  for (let i = 0; i < 20; i++) {
+    try {
+      const probe = await request('GET', '/api/health');
+      if (probe.status === 200) break;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
 
   let createdReference = null;
+  const createdRefs = [];
   let testPatientPhone = '9876543210';
   let adminToken = null;
+  let testDate = null;
 
   try {
     // -------------------------------------------------------------
@@ -103,7 +114,7 @@ async function runQASuite() {
     // -------------------------------------------------------------
     // CATEGORY 2: AVAILABILITY & SCHEDULING (Section 3)
     // -------------------------------------------------------------
-    const testDate = getNextValidDate(1);
+    testDate = getNextValidDate(1);
     const slotsRes = await request('GET', `/api/slots?date=${testDate}`);
     recordTest('2. Availability', `GET /api/slots for valid date (${testDate}) returns 200`, slotsRes.status === 200 && slotsRes.data.ok === true);
     recordTest('2. Availability', 'Returns 36 total daily consultation slots', slotsRes.data?.totalCount === 36);
@@ -232,6 +243,7 @@ async function runQASuite() {
 
     if (isBookingSuccess) {
       createdReference = validBooking.data.appointment.reference;
+      createdRefs.push(createdReference);
       recordTest('4. Booking Creation', 'Generates unique Reference code', !!createdReference, createdReference);
       recordTest('4. Booking Creation', 'Assigns daily token number >= 1', validBooking.data.appointment.tokenNumber >= 1, `Token #${validBooking.data.appointment.tokenNumber}`);
       recordTest('4. Booking Creation', 'Initial appointment status is "booked"', validBooking.data.appointment.status === 'booked');
@@ -251,6 +263,7 @@ async function runQASuite() {
 
     recordTest('4. Booking Creation', 'Second booking on same date/session succeeds (queue model)', secondBooking.status === 201);
     if (secondBooking.status === 201 && validBooking.status === 201) {
+      createdRefs.push(secondBooking.data.appointment.reference);
       const token1 = validBooking.data.appointment.tokenNumber;
       const token2 = secondBooking.data.appointment.tokenNumber;
       recordTest('4. Booking Creation', 'Queue token increments sequentially', token2 > token1, `Token #${token1} -> #${token2}`);
@@ -379,6 +392,7 @@ async function runQASuite() {
         authHeader
       );
       recordTest('7. Admin Management', 'Admin desk books walk-in patient (source="walk-in")', walkInRes.status === 201 && walkInRes.data.appointment.source === 'walk-in');
+      if (walkInRes.status === 201) createdRefs.push(walkInRes.data.appointment.reference);
     }
 
     // -------------------------------------------------------------
@@ -395,6 +409,7 @@ async function runQASuite() {
 
     if (cancelTarget.status === 201) {
       const cancelRef = cancelTarget.data.appointment.reference;
+      createdRefs.push(cancelRef);
       const cancelExec = await request('POST', `/api/appointments/${cancelRef}/cancel`, {
         phone: '9876511111'
       });
@@ -419,6 +434,7 @@ async function runQASuite() {
       reason: '<img src=x onerror=alert(1)>Emergency'
     });
     recordTest('9. Security & Injection', 'XSS payload handled cleanly without code execution', xssPayload.status === 201 && !xssPayload.data.appointment.name.includes('<script>'));
+    if (xssPayload.status === 201) createdRefs.push(xssPayload.data.appointment.reference);
 
     // Test NoSQL injection attempt in reference
     const nosqlRes = await request('GET', '/api/appointments/{"$gt":""}?phone=9876543210');
@@ -433,6 +449,24 @@ async function runQASuite() {
   } catch (err) {
     console.error('Fatal Test Runner Error:', err);
   } finally {
+    // Clean up only the isolated QA test documents created during this run
+    if (!isMemoryFallback() && createdRefs.length > 0) {
+      try {
+        await Appointment.deleteMany({ reference: { $in: createdRefs } });
+        if (testDate) {
+          const remaining = await Appointment.countDocuments({ date: testDate });
+          if (remaining === 0) {
+            await Counter.deleteOne({ _id: `token:${testDate}` });
+          } else {
+            await Counter.updateOne({ _id: `token:${testDate}` }, { $inc: { seq: -createdRefs.length } });
+          }
+        }
+        console.log(`🧹 Cleaned up ${createdRefs.length} isolated QA test records from MongoDB Atlas.`);
+      } catch (cleanErr) {
+        console.warn('⚠️ Test cleanup warning:', cleanErr.message);
+      }
+    }
+
     console.log('\n================================================================');
     console.log('📊 TEST EXECUTION SUMMARY:');
     const passedCount = testResults.filter((t) => t.passed).length;
