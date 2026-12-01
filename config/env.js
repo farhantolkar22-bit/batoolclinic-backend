@@ -33,6 +33,10 @@ module.exports = {
   adminEmail: String(process.env.ADMIN_EMAIL).trim().toLowerCase(),
   adminPassword: String(process.env.ADMIN_PASSWORD).trim(),
   doctorWhatsApp: String(process.env.DOCTOR_WHATSAPP || '').replace(/\D/g, ''),
+  resend: {
+    apiKey: String(process.env.RESEND_API_KEY || '').trim(),
+    from: String(process.env.RESEND_FROM || '').trim()
+  },
   smtp: {
     host: String(process.env.SMTP_HOST || '').trim(),
     port: Number(process.env.SMTP_PORT) || 587,
