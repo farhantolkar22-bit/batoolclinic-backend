@@ -106,7 +106,7 @@ async function sendBookingEmail(appointment) {
   if (transporter) {
     try {
       await transporter.sendMail(doctorMailContent);
-      console.log(`[Email] Notification sent to ${CLINIC.contact.email}`);
+      console.log(`[Notification] Doctor email alert dispatched for booking ${appointment.reference}.`);
 
       if (appointment.email) {
         await transporter.sendMail({
@@ -133,9 +133,6 @@ async function sendBookingEmail(appointment) {
     } catch (err) {
       console.warn('[Email Warning] Could not dispatch email via SMTP:', err.message);
     }
-  } else {
-    console.log('[Notification] SMTP not configured. Notification details logged for doctor:');
-    console.log(waLinks.textSummary);
   }
 
   return waLinks;
