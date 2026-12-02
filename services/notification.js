@@ -21,6 +21,24 @@ if (
   });
 }
 
+/**
+ * Verify SMTP connectivity at server startup without blocking boot
+ */
+async function verifyMailer() {
+  if (!transporter) {
+    console.log('📌 NOTE: Nodemailer SMTP_PASS is not set in backend/.env — email delivery disabled until configured.');
+    return false;
+  }
+  try {
+    await transporter.verify();
+    console.log(`✅ Nodemailer SMTP ready (${env.smtp.host}:${env.smtp.port})`);
+    return true;
+  } catch (err) {
+    console.warn(`⚠️ Nodemailer SMTP verification warning: ${err.message}`);
+    return false;
+  }
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -69,7 +87,7 @@ Please arrive during your selected OPD session with any previous medical reports
 }
 
 /**
- * Send email alerts to admin (doctor) and optionally patient via Nodemailer
+ * Send booking alert to admin email and direct confirmation to patient email via Nodemailer
  */
 async function sendBookingEmail(appointment) {
   const sessionLabel =
@@ -77,6 +95,11 @@ async function sendBookingEmail(appointment) {
       ? 'Evening OPD (4:00 PM – 8:30 PM)'
       : 'Morning OPD (9:30 AM – 2:00 PM)';
   const waLinks = createWhatsAppLinks(appointment);
+  const emailStatus = {
+    configured: Boolean(transporter),
+    adminSent: false,
+    patientSent: false
+  };
 
   const safeName = escapeHtml(appointment.name);
   const safePhone = escapeHtml(appointment.phone);
@@ -86,6 +109,13 @@ async function sendBookingEmail(appointment) {
   const safeSource = escapeHtml(appointment.source || 'online');
   const safeReference = escapeHtml(appointment.reference);
   const safeDate = escapeHtml(appointment.date);
+
+  const directReplySubject = encodeURIComponent(
+    `Batool Clinic Appointment #${appointment.tokenNumber} (${appointment.date})`
+  );
+  const directMailHref = appointment.email
+    ? `mailto:${safeEmail}?subject=${directReplySubject}`
+    : '';
 
   const doctorSubject = `🔔 New Appointment #${appointment.tokenNumber}: ${appointment.name} (${appointment.date} - ${sessionLabel})`;
   const doctorHtml = `
@@ -103,16 +133,21 @@ async function sendBookingEmail(appointment) {
         <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 20px;">
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Patient Name:</td><td style="padding: 10px 0; font-weight: bold; color: #111;">${safeName}</td></tr>
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Mobile:</td><td style="padding: 10px 0;"><a href="tel:+91${safePhone}">+91 ${safePhone}</a></td></tr>
-          <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Email:</td><td style="padding: 10px 0;">${safeEmail ? `<a href="mailto:${safeEmail}">${safeEmail}</a>` : 'Not provided'}</td></tr>
+          <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Patient Email:</td><td style="padding: 10px 0;">${safeEmail ? `<a href="${directMailHref}">${safeEmail}</a>` : 'Not provided'}</td></tr>
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Age / Gender:</td><td style="padding: 10px 0;">${safeAgeGender}</td></tr>
           <tr style="border-bottom: 1px solid #f0f0f0;"><td style="padding: 10px 0; color: #666;">Consultation Reason:</td><td style="padding: 10px 0; color: #d62a2a; font-weight: bold;">${safeReason}</td></tr>
           <tr><td style="padding: 10px 0; color: #666;">Booking Source:</td><td style="padding: 10px 0;">${safeSource}</td></tr>
         </table>
 
         <div style="text-align: center; margin-top: 24px;">
-          <a href="${waLinks.patientWhatsAppUrl}" style="background-color: #25D366; color: white; padding: 12px 24px; text-decoration: none; border-radius: 30px; font-weight: bold; display: inline-block;">
-            💬 Chat with Patient on WhatsApp
+          <a href="${waLinks.patientWhatsAppUrl}" style="background-color: #25D366; color: white; padding: 12px 20px; text-decoration: none; border-radius: 30px; font-weight: bold; display: inline-block; margin: 4px;">
+            💬 Chat on WhatsApp
           </a>
+          ${directMailHref ? `
+          <a href="${directMailHref}" style="background-color: #235347; color: white; padding: 12px 20px; text-decoration: none; border-radius: 30px; font-weight: bold; display: inline-block; margin: 4px;">
+            ✉️ Email Patient Directly
+          </a>
+          ` : ''}
         </div>
       </div>
       <div style="background-color: #f8faf8; padding: 14px; text-align: center; font-size: 12px; color: #777; border-top: 1px solid #eee;">
@@ -134,30 +169,38 @@ async function sendBookingEmail(appointment) {
         <li><strong>Session:</strong> ${sessionLabel}</li>
         <li><strong>Address:</strong> ${escapeHtml(CLINIC.address.full)}</li>
       </ul>
-      <p>If you have questions or need to reschedule, please call <strong>${escapeHtml(CLINIC.contact.phoneDisplay)}</strong>.</p>
+      <p>If you have questions or need to reschedule, reply to this email or call <strong>${escapeHtml(CLINIC.contact.phoneDisplay)}</strong>.</p>
     </div>
   `;
 
   if (transporter) {
-    const fromAddress = env.smtp.from || `"${CLINIC.name} System" <${env.smtp.user || env.adminEmail}>`;
+    const smtpEmail = env.smtp.user || env.adminEmail;
+    const defaultFrom = env.smtp.from || `"${CLINIC.name} System" <${smtpEmail}>`;
+    const adminFrom = appointment.email
+      ? `"${String(appointment.name || 'Patient').replace(/"/g, '')} via ${CLINIC.name}" <${smtpEmail}>`
+      : defaultFrom;
+
     try {
       await transporter.sendMail({
-        from: fromAddress,
+        from: adminFrom,
         to: env.adminEmail,
         subject: doctorSubject,
         html: doctorHtml,
         ...(appointment.email ? { replyTo: appointment.email } : {})
       });
+      emailStatus.adminSent = true;
       console.log(`[Nodemailer] Admin email alert dispatched for booking ${appointment.reference}.`);
 
       if (appointment.email) {
         try {
           await transporter.sendMail({
-            from: fromAddress,
+            from: defaultFrom,
             to: appointment.email,
+            replyTo: env.adminEmail,
             subject: patientSubject,
             html: patientHtml
           });
+          emailStatus.patientSent = true;
         } catch (patientErr) {
           console.warn('[Nodemailer Warning] Patient confirmation email failed:', patientErr.message);
         }
@@ -167,10 +210,14 @@ async function sendBookingEmail(appointment) {
     }
   }
 
-  return waLinks;
+  return {
+    ...waLinks,
+    emailStatus
+  };
 }
 
 module.exports = {
+  verifyMailer,
   createWhatsAppLinks,
   sendBookingEmail
 };

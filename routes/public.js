@@ -102,7 +102,8 @@ router.post('/appointments', bookingLimiter, async (req, res, next) => {
       ok: true,
       message: 'Appointment successfully confirmed at Batool Clinic.',
       appointment: result,
-      whatsAppLinks: result.whatsAppLinks
+      whatsAppLinks: result.whatsAppLinks,
+      emailStatus: result.emailStatus
     });
   } catch (err) {
     if (err instanceof BookingError) {
