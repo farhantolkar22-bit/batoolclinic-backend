@@ -32,13 +32,5 @@ module.exports = {
   jwtSecret: String(process.env.JWT_SECRET).trim(),
   adminEmail: String(process.env.ADMIN_EMAIL).trim().toLowerCase(),
   adminPassword: String(process.env.ADMIN_PASSWORD).trim(),
-  doctorWhatsApp: String(process.env.DOCTOR_WHATSAPP || '').replace(/\D/g, ''),
-  smtp: {
-    host: String(process.env.SMTP_HOST || '').trim(),
-    port: Number(process.env.SMTP_PORT) || 587,
-    secure: process.env.SMTP_SECURE === 'true',
-    user: String(process.env.SMTP_USER || '').trim(),
-    pass: String(process.env.SMTP_PASS || '').trim(),
-    from: String(process.env.SMTP_FROM || '').trim()
-  }
+  doctorWhatsApp: String(process.env.DOCTOR_WHATSAPP || '').replace(/\D/g, '')
 };

@@ -282,5 +282,99 @@ router.get('/search', authMiddleware, async (req, res, next) => {
   }
 });
 
+/**
+ * Patient / User Directory with complete booking details & history
+ */
+router.get('/patients', authMiddleware, async (req, res, next) => {
+  try {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    let rows = [];
+
+    if (isMemoryFallback()) {
+      rows = Array.from(memoryStore.appointments.values());
+    } else {
+      rows = await Appointment.find({}).sort({ date: -1, createdAt: -1 }).lean();
+    }
+
+    rows.sort((a, b) => {
+      const dateCmp = String(b.date || '').localeCompare(String(a.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+    });
+
+    const patientMap = new Map();
+
+    for (const r of rows) {
+      const key = String(r.phone || r.reference);
+      const wa = createWhatsAppLinks(r);
+
+      if (!patientMap.has(key)) {
+        patientMap.set(key, {
+          phone: r.phone,
+          name: r.name,
+          email: r.email || '',
+          age: r.age ?? null,
+          gender: r.gender || '',
+          totalBookings: 0,
+          activeBookings: 0,
+          completedVisits: 0,
+          cancelledBookings: 0,
+          firstVisitDate: r.date,
+          lastVisitDate: r.date,
+          lastReason: r.reason || '',
+          patientWhatsAppUrl: wa.patientWhatsAppUrl,
+          bookings: []
+        });
+      }
+
+      const entry = patientMap.get(key);
+      if (!entry.email && r.email) entry.email = r.email;
+      if (entry.age === null && r.age !== null && r.age !== undefined) entry.age = r.age;
+      if (!entry.gender && r.gender) entry.gender = r.gender;
+      if (!entry.lastReason && r.reason) entry.lastReason = r.reason;
+      if (r.date && r.date < entry.firstVisitDate) entry.firstVisitDate = r.date;
+      if (r.date && r.date > entry.lastVisitDate) entry.lastVisitDate = r.date;
+
+      entry.totalBookings += 1;
+      if (r.status === 'booked') entry.activeBookings += 1;
+      if (r.status === 'completed') entry.completedVisits += 1;
+      if (r.status === 'cancelled') entry.cancelledBookings += 1;
+
+      entry.bookings.push({
+        id: String(r._id || r.reference),
+        reference: r.reference,
+        date: r.date,
+        session: r.session,
+        tokenNumber: r.tokenNumber,
+        reason: r.reason || '',
+        status: r.status,
+        source: r.source || 'online',
+        notes: r.notes || '',
+        createdAt: r.createdAt
+      });
+    }
+
+    let patients = Array.from(patientMap.values());
+    if (q) {
+      patients = patients.filter(
+        (p) =>
+          p.name.toLowerCase().includes(q) ||
+          String(p.phone).includes(q) ||
+          p.email.toLowerCase().includes(q) ||
+          p.bookings.some((b) => b.reference.toLowerCase().includes(q))
+      );
+    }
+
+    res.json({
+      ok: true,
+      totalPatients: patients.length,
+      totalBookings: patients.reduce((acc, p) => acc + p.totalBookings, 0),
+      patients
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 module.exports = router;
 

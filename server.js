@@ -6,7 +6,6 @@ const rateLimit = require('express-rate-limit');
 const env = require('./config/env');
 const CLINIC = require('./config/clinic');
 const { initDB } = require('./lib/db');
-const { verifyMailer } = require('./services/notification');
 const publicRoutes = require('./routes/public');
 const adminRoutes = require('./routes/admin');
 
@@ -81,9 +80,6 @@ app.use((err, req, res, next) => {
 
 async function start(listenPort = env.port) {
   await initDB();
-  if (require.main === module) {
-    verifyMailer();
-  }
 
   const server = await new Promise((resolve) => {
     const srv = app.listen(listenPort, () => resolve(srv));

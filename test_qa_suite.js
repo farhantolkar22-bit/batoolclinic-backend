@@ -387,6 +387,22 @@ async function runQASuite() {
       );
       recordTest('7. Admin Management', 'Admin desk books walk-in patient (source="walk-in")', walkInRes.status === 201 && walkInRes.data.appointment.source === 'walk-in');
       if (walkInRes.status === 201) createdRefs.push(walkInRes.data.appointment.reference);
+
+      // 10. Admin Patients / User Details Directory
+      const unauthPatientsRes = await request('GET', '/api/admin/patients');
+      recordTest('7. Admin Management', 'Accessing /api/admin/patients without token returns 401', unauthPatientsRes.status === 401);
+
+      const patientsRes = await request('GET', `/api/admin/patients?q=zoya.khan.qa`, null, authHeader);
+      const matchedPatient = patientsRes.data?.patients?.find((p) => p.phone === testPatientPhone);
+      recordTest(
+        '7. Admin Management',
+        'Admin patients directory returns user profile, email, and booking history',
+        patientsRes.status === 200 &&
+          !!matchedPatient &&
+          matchedPatient.email === 'zoya.khan.qa@gmail.com' &&
+          Array.isArray(matchedPatient.bookings) &&
+          matchedPatient.bookings.length >= 1
+      );
     }
 
     // -------------------------------------------------------------
