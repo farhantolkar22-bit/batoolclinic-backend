@@ -1,17 +1,15 @@
-const { Resend } = require('resend');
 const nodemailer = require('nodemailer');
 const env = require('../config/env');
 const CLINIC = require('../config/clinic');
 
-// Configure primary Resend client when RESEND_API_KEY is provided
-let resendClient = null;
-if (env.resend.apiKey && !env.resend.apiKey.includes('your_resend_api_key')) {
-  resendClient = new Resend(env.resend.apiKey);
-}
-
-// Optional legacy SMTP fallback transporter when Resend is not configured
+// Configure Nodemailer SMTP transporter from environment variables
 let transporter = null;
-if (!resendClient && env.smtp.host && env.smtp.user && env.smtp.pass) {
+if (
+  env.smtp.host &&
+  env.smtp.user &&
+  env.smtp.pass &&
+  !env.smtp.pass.includes('your_16_digit')
+) {
   transporter = nodemailer.createTransport({
     host: env.smtp.host,
     port: env.smtp.port,
@@ -71,7 +69,7 @@ Please arrive during your selected OPD session with any previous medical reports
 }
 
 /**
- * Send email alerts to admin (doctor) and optionally patient via Resend (or SMTP fallback)
+ * Send email alerts to admin (doctor) and optionally patient via Nodemailer
  */
 async function sendBookingEmail(appointment) {
   const sessionLabel =
@@ -140,63 +138,32 @@ async function sendBookingEmail(appointment) {
     </div>
   `;
 
-  if (resendClient) {
-    const resendFrom = env.resend.from;
-    if (!resendFrom) {
-      console.warn('[Resend Warning] RESEND_FROM is not configured in backend/.env.');
-      return waLinks;
-    }
-
-    try {
-      const { error } = await resendClient.emails.send({
-        from: resendFrom,
-        to: env.adminEmail,
-        subject: doctorSubject,
-        html: doctorHtml,
-        ...(appointment.email ? { replyTo: appointment.email } : {})
-      });
-
-      if (error) {
-        console.warn('[Resend Warning] Admin booking email failed:', error.message || error.name);
-      } else {
-        console.log(`[Resend] Admin email alert dispatched for booking ${appointment.reference}.`);
-      }
-
-      if (appointment.email) {
-        const patientRes = await resendClient.emails.send({
-          from: resendFrom,
-          to: appointment.email,
-          subject: patientSubject,
-          html: patientHtml
-        });
-        if (patientRes.error) {
-          console.warn('[Resend Warning] Patient confirmation email skipped:', patientRes.error.message || patientRes.error.name);
-        }
-      }
-    } catch (err) {
-      console.warn('[Resend Warning] Could not dispatch email via Resend:', err.message);
-    }
-  } else if (transporter) {
+  if (transporter) {
     const fromAddress = env.smtp.from || `"${CLINIC.name} System" <${env.smtp.user || env.adminEmail}>`;
     try {
       await transporter.sendMail({
         from: fromAddress,
         to: env.adminEmail,
         subject: doctorSubject,
-        html: doctorHtml
+        html: doctorHtml,
+        ...(appointment.email ? { replyTo: appointment.email } : {})
       });
-      console.log(`[SMTP] Admin email alert dispatched for booking ${appointment.reference}.`);
+      console.log(`[Nodemailer] Admin email alert dispatched for booking ${appointment.reference}.`);
 
       if (appointment.email) {
-        await transporter.sendMail({
-          from: fromAddress,
-          to: appointment.email,
-          subject: patientSubject,
-          html: patientHtml
-        });
+        try {
+          await transporter.sendMail({
+            from: fromAddress,
+            to: appointment.email,
+            subject: patientSubject,
+            html: patientHtml
+          });
+        } catch (patientErr) {
+          console.warn('[Nodemailer Warning] Patient confirmation email failed:', patientErr.message);
+        }
       }
     } catch (err) {
-      console.warn('[Email Warning] Could not dispatch email via SMTP:', err.message);
+      console.warn('[Nodemailer Warning] Could not dispatch email via SMTP:', err.message);
     }
   }
 
