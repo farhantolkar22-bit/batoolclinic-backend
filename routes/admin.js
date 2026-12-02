@@ -297,10 +297,12 @@ router.get('/search', authMiddleware, async (req, res, next) => {
       const qLower = q.toLowerCase();
       const digits = q.replace(/\D/g, '');
       for (const appt of memoryStore.appointments.values()) {
+        if (!ACTIVE_STATUSES.includes(appt.status)) continue;
         const matchesName = appt.name.toLowerCase().includes(qLower);
-        const matchesPhone = digits && appt.phone.includes(digits);
+        const matchesPhone = digits.length >= 4 && appt.phone.includes(digits.slice(-10));
         const matchesRef = appt.reference.toLowerCase().includes(qLower);
-        if (matchesName || matchesPhone || matchesRef) {
+        const matchesEmail = String(appt.email || '').toLowerCase().includes(qLower);
+        if (matchesName || matchesPhone || matchesRef || matchesEmail) {
           results.push(appt);
         }
       }
@@ -309,11 +311,12 @@ router.get('/search', authMiddleware, async (req, res, next) => {
     } else {
       const digits = q.replace(/\D/g, '');
       const escaped = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-      const filter = digits.length >= 4
-        ? { phone: new RegExp(digits.slice(-10)) }
-        : { $or: [{ name: escaped }, { reference: escaped }] };
+      const orClauses = [{ name: escaped }, { reference: escaped }, { email: escaped }];
+      if (digits.length >= 4) {
+        orClauses.push({ phone: new RegExp(digits.slice(-10)) });
+      }
 
-      results = await Appointment.find({ ...filter, status: { $in: ACTIVE_STATUSES } })
+      results = await Appointment.find({ $or: orClauses, status: { $in: ACTIVE_STATUSES } })
         .sort({ date: -1, startTime: -1 })
         .limit(25)
         .lean();

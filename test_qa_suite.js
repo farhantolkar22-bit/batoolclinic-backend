@@ -354,8 +354,8 @@ async function runQASuite() {
       const meRes = await request('GET', '/api/admin/me', null, authHeader);
       recordTest('7. Admin Management', 'Admin verify /me returns doctor profile', meRes.status === 200 && meRes.data.doctor.email === env.adminEmail);
 
-      // 6. Admin retrieve day schedule
-      const daySchedule = await request('GET', `/api/admin/appointments?date=${testDate}`, null, authHeader);
+      // 6. Admin retrieve day schedule (limit=100 so pre-existing records don't push target to page 2)
+      const daySchedule = await request('GET', `/api/admin/appointments?date=${testDate}&limit=100`, null, authHeader);
       recordTest('7. Admin Management', `Admin retrieves schedule for ${testDate} with live counts`, daySchedule.status === 200 && daySchedule.data.counts.total >= 1);
 
       // Verify the patient created earlier appears in admin schedule
@@ -424,7 +424,7 @@ async function runQASuite() {
       );
 
       // 11. Admin Bookings Pagination (10 per page -> page 2 after 10 bookings)
-      const countBeforePag = daySchedule.data?.counts?.total || 0;
+      const countBeforePag = (daySchedule.data?.counts?.total || 0) + (walkInRes.status === 201 ? 1 : 0);
       const neededForTwoPages = Math.max(0, 11 - countBeforePag);
       for (let i = 0; i < neededForTwoPages; i++) {
         const extraRes = await request(
@@ -536,7 +536,14 @@ async function runQASuite() {
           if (remaining === 0) {
             await Counter.deleteOne({ _id: `token:${testDate}` });
           } else {
-            await Counter.updateOne({ _id: `token:${testDate}` }, { $inc: { seq: -createdRefs.length } });
+            const highestDoc = await Appointment.findOne({ date: testDate })
+              .sort({ tokenNumber: -1 })
+              .select('tokenNumber')
+              .lean();
+            await Counter.updateOne(
+              { _id: `token:${testDate}` },
+              { $set: { seq: highestDoc?.tokenNumber || remaining } }
+            );
           }
         }
         console.log(`🧹 Cleaned up ${createdRefs.length} isolated QA test records from MongoDB Atlas.`);
