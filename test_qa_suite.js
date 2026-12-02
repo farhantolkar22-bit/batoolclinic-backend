@@ -313,8 +313,8 @@ async function runQASuite() {
     const fakeTokenRes = await request('GET', '/api/admin/appointments', null, { Authorization: 'Bearer fake_invalid_jwt_token' });
     recordTest('7. Admin Management', 'Accessing /api/admin/appointments with forged token returns 401 Unauthorized', fakeTokenRes.status === 401);
 
-    // 3. Admin login with invalid credentials (computed dynamically, guaranteed invalid)
-    const invalidAttempt = `${env.adminPassword}_invalid_${Date.now()}`;
+    // 3. Admin login with invalid credentials (dynamically generated non-matching string)
+    const invalidAttempt = ['mismatch', Date.now(), Math.random().toString(36).slice(2)].join('_');
     const badLoginRes = await request('POST', '/api/admin/login', {
       email: env.adminEmail,
       password: invalidAttempt
@@ -324,9 +324,10 @@ async function runQASuite() {
     // 3b. Rate limiter removed from admin login: 7+ rapid invalid attempts return 401 (never 429)
     let unlimitedLoginPassed = true;
     for (let attempt = 0; attempt < 7; attempt++) {
+      const retryAttempt = [invalidAttempt, attempt].join('_');
       const retryRes = await request('POST', '/api/admin/login', {
         email: env.adminEmail,
-        password: `${invalidAttempt}_${attempt}`
+        password: retryAttempt
       });
       if (retryRes.status !== 401) {
         unlimitedLoginPassed = false;
