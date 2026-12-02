@@ -10,19 +10,34 @@ const { isMemoryFallback, memoryStore } = require('../lib/db');
 const { createWhatsAppLinks } = require('../services/notification');
 
 const router = express.Router();
-const rateLimit = require('express-rate-limit');
-
-const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 5,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { ok: false, error: 'Too many login attempts. Access temporarily locked for 15 minutes.' }
-});
 
 const JWT_SECRET = env.jwtSecret;
 const ADMIN_EMAIL = env.adminEmail;
 const ADMIN_PASSWORD = env.adminPassword;
+
+const ALLOWED_LIMITS = new Set([10, 20, 50, 100]);
+
+function parsePagination(query = {}) {
+  const parsedPage = Number.parseInt(query.page, 10);
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+
+  const parsedLimit = Number.parseInt(query.limit, 10);
+  const limit = ALLOWED_LIMITS.has(parsedLimit) ? parsedLimit : 10;
+
+  return { page, limit, skip: (page - 1) * limit };
+}
+
+function buildPaginationMeta(totalRecords, page, limit) {
+  const totalPages = Math.max(Math.ceil(totalRecords / limit), 1);
+  return {
+    page,
+    limit,
+    totalRecords,
+    totalPages,
+    hasPrevPage: page > 1,
+    hasNextPage: page < totalPages
+  };
+}
 
 /**
  * Authentication Middleware
@@ -44,9 +59,9 @@ function authMiddleware(req, res, next) {
 }
 
 /**
- * Admin Login
+ * Admin Login (no rate limiter)
  */
-router.post('/login', loginLimiter, (req, res) => {
+router.post('/login', (req, res) => {
   const { email, password } = req.body || {};
 
   const inputEmail = String(email || '').trim().toLowerCase();
@@ -92,7 +107,7 @@ router.get('/me', authMiddleware, (req, res) => {
 });
 
 /**
- * Day appointments list & live counters
+ * Day appointments list with server-side pagination & live counters
  */
 router.get('/appointments', authMiddleware, async (req, res, next) => {
   try {
@@ -102,30 +117,71 @@ router.get('/appointments', authMiddleware, async (req, res, next) => {
       return res.status(400).json({ ok: false, error: 'Invalid date parameter.' });
     }
 
-    let rows = [];
+    const statusParam = String(req.query.status || 'all').trim();
+    const validFilterStatus = ['booked', 'completed', 'cancelled', 'no-show'].includes(statusParam)
+      ? statusParam
+      : 'all';
+
+    const { page, limit, skip } = parsePagination(req.query);
+    const counts = { total: 0, booked: 0, completed: 0, cancelled: 0, noShow: 0 };
+    let paginatedRows = [];
+    let filteredTotal = 0;
 
     if (isMemoryFallback()) {
+      const dayRows = [];
       for (const appt of memoryStore.appointments.values()) {
         if (appt.date === date) {
-          rows.push({ ...appt });
+          dayRows.push({ ...appt });
         }
       }
-      rows.sort((a, b) => a.startTime.localeCompare(b.startTime));
-    } else {
-      rows = await Appointment.find({ date }).sort({ startTime: 1 }).lean();
-    }
+      dayRows.sort(
+        (a, b) =>
+          (a.tokenNumber || 0) - (b.tokenNumber || 0) ||
+          String(a.startTime || '').localeCompare(String(b.startTime || ''))
+      );
 
-    const counts = { total: rows.length, booked: 0, completed: 0, cancelled: 0, noShow: 0 };
-    for (const r of rows) {
-      if (r.status === 'booked') counts.booked += 1;
-      if (r.status === 'completed') counts.completed += 1;
-      if (r.status === 'cancelled') counts.cancelled += 1;
-      if (r.status === 'no-show') counts.noShow += 1;
+      counts.total = dayRows.length;
+      for (const r of dayRows) {
+        if (r.status === 'booked') counts.booked += 1;
+        if (r.status === 'completed') counts.completed += 1;
+        if (r.status === 'cancelled') counts.cancelled += 1;
+        if (r.status === 'no-show') counts.noShow += 1;
+      }
+
+      const matching =
+        validFilterStatus === 'all'
+          ? dayRows
+          : dayRows.filter((r) => r.status === validFilterStatus);
+      filteredTotal = matching.length;
+      paginatedRows = matching.slice(skip, skip + limit);
+    } else {
+      const statusCounts = await Appointment.aggregate([
+        { $match: { date } },
+        { $group: { _id: '$status', count: { $sum: 1 } } }
+      ]);
+      for (const item of statusCounts) {
+        counts.total += item.count;
+        if (item._id === 'booked') counts.booked = item.count;
+        if (item._id === 'completed') counts.completed = item.count;
+        if (item._id === 'cancelled') counts.cancelled = item.count;
+        if (item._id === 'no-show') counts.noShow = item.count;
+      }
+
+      const dbFilter = validFilterStatus === 'all' ? { date } : { date, status: validFilterStatus };
+      [filteredTotal, paginatedRows] = await Promise.all([
+        Appointment.countDocuments(dbFilter),
+        Appointment.find(dbFilter)
+          .sort({ tokenNumber: 1, startTime: 1, createdAt: 1 })
+          .skip(skip)
+          .limit(limit)
+          .lean()
+      ]);
     }
 
     const totalSlots = buildSlots().length;
     const occupied = counts.booked + counts.completed + counts.noShow;
     const freeSlots = Math.max(totalSlots - occupied, 0);
+    const pagination = buildPaginationMeta(filteredTotal, page, limit);
 
     res.json({
       ok: true,
@@ -133,7 +189,8 @@ router.get('/appointments', authMiddleware, async (req, res, next) => {
       counts,
       freeSlots,
       totalDailySlots: totalSlots,
-      appointments: rows.map((r) => {
+      pagination,
+      appointments: paginatedRows.map((r) => {
         const id = String(r._id || r.reference);
         const wa = createWhatsAppLinks(r);
         return {
@@ -365,11 +422,17 @@ router.get('/patients', authMiddleware, async (req, res, next) => {
       );
     }
 
+    const { page, limit, skip } = parsePagination(req.query);
+    const totalFiltered = patients.length;
+    const totalAllBookings = patients.reduce((acc, p) => acc + p.totalBookings, 0);
+    const paginatedPatients = patients.slice(skip, skip + limit);
+
     res.json({
       ok: true,
-      totalPatients: patients.length,
-      totalBookings: patients.reduce((acc, p) => acc + p.totalBookings, 0),
-      patients
+      totalPatients: totalFiltered,
+      totalBookings: totalAllBookings,
+      pagination: buildPaginationMeta(totalFiltered, page, limit),
+      patients: paginatedPatients
     });
   } catch (err) {
     next(err);

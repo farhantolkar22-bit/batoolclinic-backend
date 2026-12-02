@@ -321,6 +321,24 @@ async function runQASuite() {
     });
     recordTest('7. Admin Management', 'Admin login with wrong password returns 401 Invalid credentials', badLoginRes.status === 401);
 
+    // 3b. Rate limiter removed from admin login: 7+ rapid invalid attempts return 401 (never 429)
+    let unlimitedLoginPassed = true;
+    for (let attempt = 0; attempt < 7; attempt++) {
+      const retryRes = await request('POST', '/api/admin/login', {
+        email: env.adminEmail,
+        password: `${invalidAttempt}_${attempt}`
+      });
+      if (retryRes.status !== 401) {
+        unlimitedLoginPassed = false;
+        break;
+      }
+    }
+    recordTest(
+      '7. Admin Management',
+      'Admin login rate limiter removed (consecutive invalid attempts return 401, not 429)',
+      unlimitedLoginPassed
+    );
+
     // 4. Admin login with valid credentials
     const validLoginRes = await request('POST', '/api/admin/login', {
       email: env.adminEmail,
@@ -401,7 +419,57 @@ async function runQASuite() {
           !!matchedPatient &&
           matchedPatient.email === 'zoya.khan.qa@gmail.com' &&
           Array.isArray(matchedPatient.bookings) &&
-          matchedPatient.bookings.length >= 1
+          matchedPatient.bookings.length >= 1 &&
+          patientsRes.data?.pagination?.limit === 10
+      );
+
+      // 11. Admin Bookings Pagination (10 per page -> page 2 after 10 bookings)
+      const countBeforePag = daySchedule.data?.counts?.total || 0;
+      const neededForTwoPages = Math.max(0, 11 - countBeforePag);
+      for (let i = 0; i < neededForTwoPages; i++) {
+        const extraRes = await request(
+          'POST',
+          '/api/admin/appointments',
+          {
+            name: `Pagination Patient ${i + 1}`,
+            phone: `98765410${String(i).padStart(2, '0')}`,
+            session: i % 2 === 0 ? 'morning' : 'evening',
+            date: testDate,
+            reason: 'Pagination QA check'
+          },
+          authHeader
+        );
+        if (extraRes.status === 201 && extraRes.data?.appointment?.reference) {
+          createdRefs.push(extraRes.data.appointment.reference);
+        }
+      }
+
+      const page1Res = await request('GET', `/api/admin/appointments?date=${testDate}&page=1&limit=10`, null, authHeader);
+      const page2Res = await request('GET', `/api/admin/appointments?date=${testDate}&page=2&limit=10`, null, authHeader);
+      const page1Ids = new Set((page1Res.data?.appointments || []).map((a) => a.id));
+      const page2List = page2Res.data?.appointments || [];
+      const noOverlap = page2List.every((a) => !page1Ids.has(a.id));
+
+      recordTest(
+        '7. Admin Management',
+        'Admin bookings page 1 returns 10 items with hasNextPage=true when >10 bookings exist',
+        page1Res.status === 200 &&
+          page1Res.data?.appointments?.length === 10 &&
+          page1Res.data?.pagination?.page === 1 &&
+          page1Res.data?.pagination?.limit === 10 &&
+          page1Res.data?.pagination?.totalRecords >= 11 &&
+          page1Res.data?.pagination?.totalPages >= 2 &&
+          page1Res.data?.pagination?.hasNextPage === true
+      );
+
+      recordTest(
+        '7. Admin Management',
+        'Admin bookings page 2 returns remaining bookings with no duplicates from page 1',
+        page2Res.status === 200 &&
+          page2List.length >= 1 &&
+          page2Res.data?.pagination?.page === 2 &&
+          page2Res.data?.pagination?.hasPrevPage === true &&
+          noOverlap
       );
     }
 
