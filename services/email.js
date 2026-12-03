@@ -1,10 +1,83 @@
-const { Resend } = require('resend');
+const https = require('https');
 const env = require('../config/env');
 const CLINIC = require('../config/clinic');
 
 let cachedClient = null;
 let cachedKey = '';
 let testClientOverride = null;
+let warnedMissingResendPkg = false;
+
+function loadResendConstructor() {
+  try {
+    const mod = require('resend');
+    return typeof mod?.Resend === 'function' ? mod.Resend : null;
+  } catch {
+    return null;
+  }
+}
+
+function createHttpsResendClient(apiKey) {
+  return {
+    emails: {
+      send: (payload) =>
+        new Promise((resolve) => {
+          const body = JSON.stringify({
+            from: payload.from,
+            to: payload.to,
+            reply_to: payload.replyTo,
+            subject: payload.subject,
+            html: payload.html,
+            text: payload.text
+          });
+
+          const req = https.request(
+            {
+              hostname: 'api.resend.com',
+              path: '/emails',
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(body)
+              },
+              timeout: 10000
+            },
+            (res) => {
+              let raw = '';
+              res.on('data', (chunk) => {
+                raw += chunk;
+              });
+              res.on('end', () => {
+                let parsed = {};
+                try {
+                  parsed = raw ? JSON.parse(raw) : {};
+                } catch {}
+
+                if (res.statusCode >= 200 && res.statusCode < 300) {
+                  return resolve({ data: parsed, error: null });
+                }
+                return resolve({
+                  data: null,
+                  error: {
+                    message: parsed?.message || parsed?.error || `Resend HTTP ${res.statusCode}`
+                  }
+                });
+              });
+            }
+          );
+
+          req.on('timeout', () => {
+            req.destroy(new Error('Resend API request timed out.'));
+          });
+          req.on('error', (err) => {
+            resolve({ data: null, error: { message: err?.message || 'Resend network failure.' } });
+          });
+          req.write(body);
+          req.end();
+        })
+    }
+  };
+}
 
 function setEmailClientForTest(mockClient) {
   testClientOverride = mockClient || null;
@@ -17,7 +90,16 @@ function getResendClient() {
     return null;
   }
   if (!cachedClient || cachedKey !== apiKey) {
-    cachedClient = new Resend(apiKey);
+    const ResendCtor = loadResendConstructor();
+    if (ResendCtor) {
+      cachedClient = new ResendCtor(apiKey);
+    } else {
+      if (!warnedMissingResendPkg) {
+        warnedMissingResendPkg = true;
+        console.warn('[Email] "resend" npm package unavailable; using built-in HTTPS Resend client.');
+      }
+      cachedClient = createHttpsResendClient(apiKey);
+    }
     cachedKey = apiKey;
   }
   return cachedClient;
@@ -277,5 +359,6 @@ module.exports = {
   sendAdminNotificationEmail,
   sendAppointmentEmails,
   sendOtpEmail,
-  setEmailClientForTest
+  setEmailClientForTest,
+  createHttpsResendClient
 };

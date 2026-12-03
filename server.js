@@ -24,8 +24,6 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '150kb' }));
-
 const LOCAL_DEV_ORIGIN_RE =
   /^(https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?|(chrome-extension|moz-extension|vscode-webview):\/\/.+|null)$/i;
 
@@ -49,9 +47,12 @@ app.use(
       corsErr.status = 403;
       return callback(corsErr);
     },
-    credentials: true
+    credentials: true,
+    optionsSuccessStatus: 204
   })
 );
+
+app.use(express.json({ limit: '150kb' }));
 
 // API Rate Limiting for general endpoints
 const generalLimiter = rateLimit({

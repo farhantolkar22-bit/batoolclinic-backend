@@ -11,7 +11,8 @@ const { createWhatsAppLinks } = require('./services/notification');
 const {
   getMailConfig,
   sendAppointmentEmails,
-  setEmailClientForTest
+  setEmailClientForTest,
+  createHttpsResendClient
 } = require('./services/email');
 const { start } = require('./server');
 
@@ -594,6 +595,13 @@ async function runQASuite() {
         adminEmailPayload.from.includes('no-reply@batoolclinic.in') &&
         adminEmailPayload.replyTo === 'batool.clinic26@gmail.com' &&
         adminEmailPayload.html.includes('Unit Test Patient')
+    );
+
+    const httpsFallbackClient = createHttpsResendClient('re_test_dummy');
+    recordTest(
+      '5. Notifications',
+      'Built-in HTTPS Resend fallback client exposes emails.send without external SDK crash',
+      typeof httpsFallbackClient?.emails?.send === 'function'
     );
 
     // -------------------------------------------------------------
