@@ -6,7 +6,9 @@ const {
   availabilityFor,
   nowIST,
   addDays,
-  buildSlots
+  buildSlots,
+  getSessionsForDate,
+  weekdayOf
 } = require('../lib/schedule');
 const {
   BookingError,
@@ -79,13 +81,16 @@ router.get('/slots', async (req, res, next) => {
 
     const taken = await takenSlots(date);
     const slots = availabilityFor(date, taken);
+    const sessionsForDate = getSessionsForDate(date);
+    const isSunday = weekdayOf(date) === 0;
 
     res.json({
       ok: true,
       date,
+      isSunday,
       slotMinutes: CLINIC.slotMinutes,
-      sessions: CLINIC.sessions,
-      lunchBreak: CLINIC.lunchBreak,
+      sessions: sessionsForDate,
+      lunchBreak: isSunday ? null : CLINIC.lunchBreak,
       slots,
       availableCount: slots.filter((s) => s.available).length,
       totalCount: slots.length

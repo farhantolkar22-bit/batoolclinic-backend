@@ -1,4 +1,5 @@
 const http = require('http');
+process.env.QA_SKIP_LIVE_EMAIL = '1';
 const env = require('./config/env');
 const Appointment = require('./models/Appointment');
 const Counter = require('./models/Counter');
@@ -6,6 +7,11 @@ const { isMemoryFallback } = require('./lib/db');
 const CLINIC = require('./config/clinic');
 const { nowIST, checkDate, addDays, weekdayOf } = require('./lib/schedule');
 const { createWhatsAppLinks } = require('./services/notification');
+const {
+  getMailConfig,
+  sendAppointmentEmails,
+  setEmailClientForTest
+} = require('./services/email');
 const { start } = require('./server');
 
 let activePort = 0;
@@ -90,6 +96,7 @@ async function runQASuite() {
   let testPatientPhone = '9876543210';
   let adminToken = null;
   let testDate = null;
+  let sundayDate = null;
 
   try {
     // -------------------------------------------------------------
@@ -102,6 +109,9 @@ async function runQASuite() {
     const config = await request('GET', '/api/config');
     recordTest('1. System Health', 'GET /api/config responds with clinic details', config.status === 200 && config.data.clinic.name === 'Batool Clinic');
     recordTest('1. System Health', 'Doctor details verified in config', config.data?.clinic?.doctor?.qualification === 'M.B.B.S.', config.data?.clinic?.doctor?.name);
+    recordTest('1. System Health', 'Public clinic email updated to batool.clinic26@gmail.com', config.data?.clinic?.contact?.email === 'batool.clinic26@gmail.com', config.data?.clinic?.contact?.email);
+    const evCfg = (config.data?.booking?.sessions || []).find((s) => s.id === 'evening');
+    recordTest('1. System Health', 'Evening OPD config updated to 16:30 - 21:00 (4:30 PM - 9:00 PM)', evCfg?.start === '16:30' && evCfg?.end === '21:00');
 
     const corsLocalPortRes = await request('GET', '/api/health', null, { Origin: 'http://localhost:3001' });
     recordTest(
@@ -125,14 +135,30 @@ async function runQASuite() {
     testDate = getNextValidDate(1);
     const slotsRes = await request('GET', `/api/slots?date=${testDate}`);
     recordTest('2. Availability', `GET /api/slots for valid date (${testDate}) returns 200`, slotsRes.status === 200 && slotsRes.data.ok === true);
-    recordTest('2. Availability', 'Returns 36 total daily consultation slots', slotsRes.data?.totalCount === 36);
-    recordTest('2. Availability', 'Includes morning & evening OPD sessions', Array.isArray(slotsRes.data?.sessions) && slotsRes.data.sessions.length === 2);
-    recordTest('2. Availability', 'Identifies clinic lunch break 2:00 PM - 4:00 PM', slotsRes.data?.lunchBreak?.start === '14:00' && slotsRes.data?.lunchBreak?.end === '16:00');
+    recordTest('2. Availability', 'Returns 36 total daily consultation slots (Mon-Sat)', slotsRes.data?.totalCount === 36);
+    recordTest('2. Availability', 'Includes morning & evening OPD sessions (Mon-Sat)', Array.isArray(slotsRes.data?.sessions) && slotsRes.data.sessions.length === 2);
+    recordTest('2. Availability', 'Identifies afternoon break 2:00 PM - 4:30 PM', slotsRes.data?.lunchBreak?.start === '14:00' && slotsRes.data?.lunchBreak?.end === '16:30');
+    const evSlots = (slotsRes.data?.slots || []).filter((s) => s.session === 'evening');
+    recordTest(
+      '2. Availability',
+      'Evening slots run from 16:30 (4:30 PM) to 21:00 closing (last start 20:45)',
+      evSlots.length === 18 && evSlots[0]?.start === '16:30' && evSlots[evSlots.length - 1]?.start === '20:45' && evSlots[evSlots.length - 1]?.end === '21:00'
+    );
 
-    // Sunday rejection
-    const sundayDate = getNextSunday();
+    // Sunday Open (Evening OPD only: 4:30 PM - 9:00 PM)
+    sundayDate = getNextSunday();
     const sundaySlots = await request('GET', `/api/slots?date=${sundayDate}`);
-    recordTest('2. Availability', `Sunday date (${sundayDate}) is rejected with 400`, sundaySlots.status === 400, sundaySlots.data?.error);
+    const sundayList = sundaySlots.data?.slots || [];
+    recordTest(
+      '2. Availability',
+      `Sunday (${sundayDate}) is OPEN with 18 Evening OPD slots (4:30 PM - 9:00 PM)`,
+      sundaySlots.status === 200 &&
+        sundaySlots.data?.isSunday === true &&
+        sundaySlots.data?.totalCount === 18 &&
+        sundayList.every((s) => s.session === 'evening') &&
+        sundayList[0]?.start === '16:30' &&
+        sundayList[sundayList.length - 1]?.end === '21:00'
+    );
 
     // Past date rejection
     const pastSlots = await request('GET', '/api/slots?date=2020-01-01');
@@ -213,14 +239,33 @@ async function runQASuite() {
     });
     recordTest('3. Form Validation', 'Booking for past date rejected with 400', pastApptRes.status === 400, pastApptRes.data?.error);
 
-    // Sunday appointment attempt
-    const sundayApptRes = await request('POST', '/api/appointments', {
+    // Sunday Morning appointment attempt rejected (Evening only on Sundays)
+    const sundayMorningRes = await request('POST', '/api/appointments', {
       name: 'Test Patient',
       phone: '9876543210',
       date: sundayDate,
       session: 'morning'
     });
-    recordTest('3. Form Validation', 'Booking for Sunday rejected with 400', sundayApptRes.status === 400, sundayApptRes.data?.error);
+    recordTest('3. Form Validation', 'Morning booking on Sunday rejected with 400 (Evening only)', sundayMorningRes.status === 400, sundayMorningRes.data?.error);
+
+    // Reject out-of-hours time slots (afternoon break, old 4:00 PM, after 9:00 PM, before 9:30 AM)
+    const breakSlotRes = await request('POST', '/api/appointments', {
+      name: 'Test Patient',
+      phone: '9876543210',
+      date: testDate,
+      session: 'evening',
+      startTime: '16:00'
+    });
+    recordTest('3. Form Validation', 'Booking before 4:30 PM Evening opening (16:00) rejected with 400', breakSlotRes.status === 400, breakSlotRes.data?.error);
+
+    const lateSlotRes = await request('POST', '/api/appointments', {
+      name: 'Test Patient',
+      phone: '9876543210',
+      date: testDate,
+      session: 'evening',
+      startTime: '21:00'
+    });
+    recordTest('3. Form Validation', 'Booking at or past 9:00 PM closing (21:00) rejected with 400', lateSlotRes.status === 400, lateSlotRes.data?.error);
 
     // Honeypot spam bot detection
     const botRes = await request('POST', '/api/appointments', {
@@ -277,6 +322,50 @@ async function runQASuite() {
       recordTest('4. Booking Creation', 'Queue token increments sequentially', token2 > token1, `Token #${token1} -> #${token2}`);
     }
 
+    // Sunday Evening OPD booking + Last valid evening slot (20:45 -> 21:00)
+    const sundayEveningBooking = await request('POST', '/api/appointments', {
+      name: 'Sunday Evening Patient',
+      phone: '9876501111',
+      email: 'sunday.patient.qa@gmail.com',
+      reason: 'Sunday evening checkup',
+      date: sundayDate,
+      session: 'evening'
+    });
+    recordTest(
+      '4. Booking Creation',
+      'Sunday Evening OPD booking succeeds with HTTP 201 (16:30 - 21:00)',
+      sundayEveningBooking.status === 201 &&
+        sundayEveningBooking.data?.appointment?.session === 'evening' &&
+        sundayEveningBooking.data?.appointment?.startTime === '16:30' &&
+        sundayEveningBooking.data?.appointment?.endTime === '21:00'
+    );
+    if (sundayEveningBooking.status === 201) {
+      createdRefs.push(sundayEveningBooking.data.appointment.reference);
+      if (!isMemoryFallback()) {
+        // Track sundayDate counter cleanup in finally by cleaning remaining non-testDate counters too
+      }
+    }
+
+    const lastSlotBooking = await request('POST', '/api/appointments', {
+      name: 'Last Slot Patient',
+      phone: '9876502222',
+      email: 'last.slot.qa@gmail.com',
+      reason: 'Evening blood pressure review',
+      date: testDate,
+      session: 'evening',
+      startTime: '20:45'
+    });
+    recordTest(
+      '4. Booking Creation',
+      'Last evening slot (20:45 - 21:00) succeeds within 9:00 PM closing time',
+      lastSlotBooking.status === 201 &&
+        lastSlotBooking.data?.appointment?.startTime === '20:45' &&
+        lastSlotBooking.data?.appointment?.endTime === '21:00'
+    );
+    if (lastSlotBooking.status === 201) {
+      createdRefs.push(lastSlotBooking.data.appointment.reference);
+    }
+
     // -------------------------------------------------------------
     // CATEGORY 5: EMAIL & NOTIFICATION TESTING (Section 6)
     // -------------------------------------------------------------
@@ -290,6 +379,7 @@ async function runQASuite() {
     const mockAppt = {
       name: 'Unit Test Patient',
       phone: '9876543210',
+      email: 'patient.qa@gmail.com',
       date: testDate,
       session: 'evening',
       tokenNumber: 99,
@@ -298,7 +388,50 @@ async function runQASuite() {
       source: 'online'
     };
     const generatedLinks = createWhatsAppLinks(mockAppt);
-    recordTest('5. Notifications', 'Direct createWhatsAppLinks formats evening OPD correctly', generatedLinks.doctorWhatsAppUrl.includes('Evening%20OPD'));
+    recordTest('5. Notifications', 'Direct createWhatsAppLinks formats updated 4:30 PM - 9:00 PM evening OPD correctly', generatedLinks.doctorWhatsAppUrl.includes('4%3A30%20PM'));
+
+    // Verify Resend Email Configuration & Dispatch (mocked Resend transport)
+    const mailCfg = getMailConfig();
+    recordTest(
+      '5. Notifications',
+      'Resend mail config uses no-reply@batoolclinic.in sender, reply-to & admin batool.clinic26@gmail.com',
+      mailCfg.from.includes('no-reply@batoolclinic.in') &&
+        mailCfg.replyTo === 'batool.clinic26@gmail.com' &&
+        mailCfg.adminRecipient === 'batool.clinic26@gmail.com'
+    );
+
+    const capturedEmails = [];
+    setEmailClientForTest({
+      emails: {
+        send: async (payload) => {
+          capturedEmails.push(payload);
+          return { data: { id: `mock_${capturedEmails.length}` }, error: null };
+        }
+      }
+    });
+    const emailResult = await sendAppointmentEmails(mockAppt);
+    setEmailClientForTest(null);
+
+    const patientEmailPayload = capturedEmails.find((e) => e.to?.includes('patient.qa@gmail.com'));
+    const adminEmailPayload = capturedEmails.find((e) => e.to?.includes('batool.clinic26@gmail.com'));
+    recordTest(
+      '5. Notifications',
+      'Resend appointment confirmation email formatted and dispatched cleanly',
+      emailResult.patientEmail?.ok === true &&
+        !!patientEmailPayload &&
+        patientEmailPayload.from.includes('no-reply@batoolclinic.in') &&
+        patientEmailPayload.replyTo === 'batool.clinic26@gmail.com' &&
+        patientEmailPayload.html.includes('4:30 PM')
+    );
+    recordTest(
+      '5. Notifications',
+      'Resend admin notification email dispatched to batool.clinic26@gmail.com',
+      emailResult.adminEmail?.ok === true &&
+        !!adminEmailPayload &&
+        adminEmailPayload.from.includes('no-reply@batoolclinic.in') &&
+        adminEmailPayload.replyTo === 'batool.clinic26@gmail.com' &&
+        adminEmailPayload.html.includes('Unit Test Patient')
+    );
 
     // -------------------------------------------------------------
     // CATEGORY 6: UNAUTHORIZED ACCESS & PRIVACY (Section 8 & Test D)
@@ -356,12 +489,16 @@ async function runQASuite() {
       unlimitedLoginPassed
     );
 
-    // 4. Admin login with valid credentials
+    // 4. Admin login with valid credentials (batool.clinic26@gmail.com)
     const validLoginRes = await request('POST', '/api/admin/login', {
       email: env.adminEmail,
       password: env.adminPassword
     });
-    recordTest('7. Admin Management', 'Admin login with valid credentials returns 200 & JWT token', validLoginRes.status === 200 && !!validLoginRes.data?.token);
+    recordTest(
+      '7. Admin Management',
+      'Admin login with batool.clinic26@gmail.com and existing password returns 200 & JWT token',
+      env.adminEmail === 'batool.clinic26@gmail.com' && validLoginRes.status === 200 && !!validLoginRes.data?.token
+    );
 
     if (validLoginRes.status === 200) {
       adminToken = validLoginRes.data.token;
@@ -566,17 +703,18 @@ async function runQASuite() {
     if (!isMemoryFallback() && createdRefs.length > 0) {
       try {
         await Appointment.deleteMany({ reference: { $in: createdRefs } });
-        if (testDate) {
-          const remaining = await Appointment.countDocuments({ date: testDate });
+        const counterDatesToCheck = [...new Set([testDate, sundayDate].filter(Boolean))];
+        for (const d of counterDatesToCheck) {
+          const remaining = await Appointment.countDocuments({ date: d });
           if (remaining === 0) {
-            await Counter.deleteOne({ _id: `token:${testDate}` });
+            await Counter.deleteOne({ _id: `token:${d}` });
           } else {
-            const highestDoc = await Appointment.findOne({ date: testDate })
+            const highestDoc = await Appointment.findOne({ date: d })
               .sort({ tokenNumber: -1 })
               .select('tokenNumber')
               .lean();
             await Counter.updateOne(
-              { _id: `token:${testDate}` },
+              { _id: `token:${d}` },
               { $set: { seq: highestDoc?.tokenNumber || remaining } }
             );
           }

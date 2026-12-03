@@ -9,7 +9,7 @@ function createWhatsAppLinks(appointment) {
   const patientPhone = appointment.phone.startsWith('91') ? appointment.phone : `91${appointment.phone}`;
   const sessionLabel =
     appointment.session === 'evening'
-      ? 'Evening OPD (4:00 PM – 8:30 PM)'
+      ? 'Evening OPD (4:30 PM – 9:00 PM)'
       : 'Morning OPD (9:30 AM – 2:00 PM)';
 
   const messageForDoctor = `*NEW PATIENT APPOINTMENT - BATOOL CLINIC*

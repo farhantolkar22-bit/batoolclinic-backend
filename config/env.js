@@ -73,5 +73,13 @@ module.exports = {
   jwtSecret: String(process.env.JWT_SECRET).trim(),
   adminEmail: String(process.env.ADMIN_EMAIL).trim().toLowerCase(),
   adminPassword: String(process.env.ADMIN_PASSWORD).trim(),
-  doctorWhatsApp: String(process.env.DOCTOR_WHATSAPP || '').replace(/\D/g, '')
+  doctorWhatsApp: String(process.env.DOCTOR_WHATSAPP || '').replace(/\D/g, ''),
+  resendApiKey: String(process.env.RESEND_API_KEY || '').trim(),
+  resendFrom: String(process.env.RESEND_FROM || 'Batool Clinic <no-reply@batoolclinic.in>').trim(),
+  resendReplyTo: String(process.env.RESEND_REPLY_TO || 'batool.clinic26@gmail.com').trim().toLowerCase(),
+  adminNotificationEmail: String(
+    process.env.ADMIN_NOTIFICATION_EMAIL || process.env.ADMIN_EMAIL || 'batool.clinic26@gmail.com'
+  )
+    .trim()
+    .toLowerCase()
 };
