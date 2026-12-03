@@ -107,14 +107,20 @@ router.get('/me', authMiddleware, (req, res) => {
 });
 
 /**
- * Day appointments list with server-side pagination & live counters
+ * Appointments list with All / Upcoming / Single-Date modes, pagination & live counters
  */
 router.get('/appointments', authMiddleware, async (req, res, next) => {
   try {
-    const date = String(req.query.date || nowIST().dateISO);
-    const dateCheck = checkDate(date);
-    if (!dateCheck.ok && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      return res.status(400).json({ ok: false, error: 'Invalid date parameter.' });
+    const rawDate = String(req.query.date || nowIST().dateISO).trim().toLowerCase();
+    const todayISO = nowIST().dateISO;
+    const isAllMode = rawDate === 'all';
+    const isUpcomingMode = rawDate === 'upcoming';
+
+    if (!isAllMode && !isUpcomingMode) {
+      const dateCheck = checkDate(rawDate);
+      if (!dateCheck.ok && !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+        return res.status(400).json({ ok: false, error: 'Invalid date parameter.' });
+      }
     }
 
     const statusParam = String(req.query.status || 'all').trim();
@@ -128,20 +134,28 @@ router.get('/appointments', authMiddleware, async (req, res, next) => {
     let filteredTotal = 0;
 
     if (isMemoryFallback()) {
-      const dayRows = [];
+      const scopeRows = [];
       for (const appt of memoryStore.appointments.values()) {
-        if (appt.date === date) {
-          dayRows.push({ ...appt });
+        if (isAllMode || (isUpcomingMode && appt.date >= todayISO) || (!isAllMode && !isUpcomingMode && appt.date === rawDate)) {
+          scopeRows.push({ ...appt });
         }
       }
-      dayRows.sort(
-        (a, b) =>
+      scopeRows.sort((a, b) => {
+        if (isAllMode) {
+          const dCmp = String(b.date || '').localeCompare(String(a.date || ''));
+          if (dCmp !== 0) return dCmp;
+          return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+        }
+        const dCmp = String(a.date || '').localeCompare(String(b.date || ''));
+        if (dCmp !== 0) return dCmp;
+        return (
           (a.tokenNumber || 0) - (b.tokenNumber || 0) ||
           String(a.startTime || '').localeCompare(String(b.startTime || ''))
-      );
+        );
+      });
 
-      counts.total = dayRows.length;
-      for (const r of dayRows) {
+      counts.total = scopeRows.length;
+      for (const r of scopeRows) {
         if (r.status === 'booked') counts.booked += 1;
         if (r.status === 'completed') counts.completed += 1;
         if (r.status === 'cancelled') counts.cancelled += 1;
@@ -150,13 +164,19 @@ router.get('/appointments', authMiddleware, async (req, res, next) => {
 
       const matching =
         validFilterStatus === 'all'
-          ? dayRows
-          : dayRows.filter((r) => r.status === validFilterStatus);
+          ? scopeRows
+          : scopeRows.filter((r) => r.status === validFilterStatus);
       filteredTotal = matching.length;
       paginatedRows = matching.slice(skip, skip + limit);
     } else {
+      const baseMatch = isAllMode
+        ? {}
+        : isUpcomingMode
+        ? { date: { $gte: todayISO } }
+        : { date: rawDate };
+
       const statusCounts = await Appointment.aggregate([
-        { $match: { date } },
+        { $match: baseMatch },
         { $group: { _id: '$status', count: { $sum: 1 } } }
       ]);
       for (const item of statusCounts) {
@@ -167,11 +187,17 @@ router.get('/appointments', authMiddleware, async (req, res, next) => {
         if (item._id === 'no-show') counts.noShow = item.count;
       }
 
-      const dbFilter = validFilterStatus === 'all' ? { date } : { date, status: validFilterStatus };
+      const dbFilter = validFilterStatus === 'all' ? baseMatch : { ...baseMatch, status: validFilterStatus };
+      const dbSort = isAllMode
+        ? { date: -1, createdAt: -1, tokenNumber: 1 }
+        : isUpcomingMode
+        ? { date: 1, tokenNumber: 1, startTime: 1, createdAt: 1 }
+        : { tokenNumber: 1, startTime: 1, createdAt: 1 };
+
       [filteredTotal, paginatedRows] = await Promise.all([
         Appointment.countDocuments(dbFilter),
         Appointment.find(dbFilter)
-          .sort({ tokenNumber: 1, startTime: 1, createdAt: 1 })
+          .sort(dbSort)
           .skip(skip)
           .limit(limit)
           .lean()
@@ -185,7 +211,7 @@ router.get('/appointments', authMiddleware, async (req, res, next) => {
 
     res.json({
       ok: true,
-      date,
+      date: rawDate,
       counts,
       freeSlots,
       totalDailySlots: totalSlots,

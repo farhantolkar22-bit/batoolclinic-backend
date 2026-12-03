@@ -363,6 +363,24 @@ async function runQASuite() {
       const foundInAdmin = daySchedule.data?.appointments?.some((a) => a.reference === createdReference);
       recordTest('7. Admin Management', 'Customer booking appears in admin schedule', foundInAdmin);
 
+      // 6b. Admin retrieves all bookings across all dates and upcoming bookings
+      const allDatesRes = await request('GET', '/api/admin/appointments?date=all&limit=100', null, authHeader);
+      recordTest(
+        '7. Admin Management',
+        'Admin ?date=all returns bookings across all dates including newly created booking',
+        allDatesRes.status === 200 &&
+          allDatesRes.data?.counts?.total >= 1 &&
+          allDatesRes.data?.appointments?.some((a) => a.reference === createdReference)
+      );
+
+      const upcomingRes = await request('GET', '/api/admin/appointments?date=upcoming&limit=100', null, authHeader);
+      recordTest(
+        '7. Admin Management',
+        'Admin ?date=upcoming returns today and future bookings including test booking',
+        upcomingRes.status === 200 &&
+          upcomingRes.data?.appointments?.some((a) => a.reference === createdReference)
+      );
+
       // 7. Admin update booking status (Test F & Status Management)
       const targetAppt = daySchedule.data?.appointments?.find((a) => a.reference === createdReference);
       if (targetAppt) {
