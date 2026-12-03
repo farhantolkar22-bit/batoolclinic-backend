@@ -28,10 +28,13 @@ app.use(express.json({ limit: '150kb' }));
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || env.corsOrigins === '*' || env.corsOrigins.includes(origin)) {
+      const cleanOrigin = String(origin || '').replace(/\/+$/, '');
+      if (!cleanOrigin || env.corsOrigins === '*' || env.corsOrigins.includes(cleanOrigin)) {
         return callback(null, true);
       }
-      return callback(new Error('Origin not allowed by CORS'));
+      const corsErr = new Error(`Origin not allowed by CORS: ${cleanOrigin}`);
+      corsErr.status = 403;
+      return callback(corsErr);
     },
     credentials: true
   })
@@ -71,7 +74,7 @@ app.use('/api', (req, res) => {
 // Centralized error handler
 app.use((err, req, res, next) => {
   console.error('[Server Error]', err.message);
-  const status = err.message === 'Origin not allowed by CORS' ? 403 : (err.status || 500);
+  const status = err.status || (err.message?.startsWith('Origin not allowed by CORS') ? 403 : 500);
   res.status(status).json({
     ok: false,
     error: status === 403 ? err.message : 'An internal error occurred. Please try again or call Batool Clinic directly.'

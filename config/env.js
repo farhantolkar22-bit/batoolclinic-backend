@@ -18,15 +18,34 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535) {
   process.exit(1);
 }
 
+const nodeEnv = process.env.NODE_ENV || 'development';
+const appUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+const isLocalServer =
+  nodeEnv !== 'production' ||
+  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(appUrl);
+
 const corsOriginRaw = String(process.env.CORS_ORIGIN || '').trim();
-const corsOrigins = corsOriginRaw === '*' || !corsOriginRaw
-  ? '*'
-  : corsOriginRaw.split(',').map((origin) => origin.trim()).filter(Boolean);
+let corsOrigins;
+if (corsOriginRaw === '*' || !corsOriginRaw) {
+  corsOrigins = '*';
+} else {
+  const normalized = corsOriginRaw
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+  if (isLocalServer) {
+    for (const localOrigin of ['http://localhost:3000', 'http://127.0.0.1:3000']) {
+      if (!normalized.includes(localOrigin)) normalized.push(localOrigin);
+    }
+  }
+  corsOrigins = normalized;
+}
 
 module.exports = {
-  nodeEnv: process.env.NODE_ENV || 'development',
+  nodeEnv,
   port,
-  appUrl: String(process.env.APP_URL || '').trim().replace(/\/+$/, ''),
+  appUrl,
   mongodbUri: String(process.env.MONGODB_URI).trim(),
   corsOrigins,
   jwtSecret: String(process.env.JWT_SECRET).trim(),
