@@ -18,20 +18,32 @@ app.set('trust proxy', 1);
 app.use(
   helmet({
     contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' }
   })
 );
 
 app.use(express.json({ limit: '150kb' }));
 
-// CORS restricted to origins configured in CORS_ORIGIN (.env)
+const LOCAL_DEV_ORIGIN_RE =
+  /^(https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?|(chrome-extension|moz-extension|vscode-webview):\/\/.+|null)$/i;
+
+function isOriginAllowed(origin) {
+  const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
+  if (!cleanOrigin || env.corsOrigins === '*') return true;
+  if (env.corsOrigins.includes(cleanOrigin)) return true;
+  if (env.isLocalServer && LOCAL_DEV_ORIGIN_RE.test(cleanOrigin)) return true;
+  return false;
+}
+
+// CORS restricted to origins configured in CORS_ORIGIN (.env), plus local/LAN dev origins when running locally
 app.use(
   cors({
     origin: (origin, callback) => {
-      const cleanOrigin = String(origin || '').replace(/\/+$/, '');
-      if (!cleanOrigin || env.corsOrigins === '*' || env.corsOrigins.includes(cleanOrigin)) {
+      if (isOriginAllowed(origin)) {
         return callback(null, true);
       }
+      const cleanOrigin = String(origin || '').trim().replace(/\/+$/, '');
       const corsErr = new Error(`Origin not allowed by CORS: ${cleanOrigin}`);
       corsErr.status = 403;
       return callback(corsErr);

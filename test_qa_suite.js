@@ -103,6 +103,22 @@ async function runQASuite() {
     recordTest('1. System Health', 'GET /api/config responds with clinic details', config.status === 200 && config.data.clinic.name === 'Batool Clinic');
     recordTest('1. System Health', 'Doctor details verified in config', config.data?.clinic?.doctor?.qualification === 'M.B.B.S.', config.data?.clinic?.doctor?.name);
 
+    const corsLocalPortRes = await request('GET', '/api/health', null, { Origin: 'http://localhost:3001' });
+    recordTest(
+      '1. System Health',
+      'Local dev alternate port (http://localhost:3001) allowed by CORS',
+      corsLocalPortRes.status === 200 &&
+        corsLocalPortRes.headers['access-control-allow-origin'] === 'http://localhost:3001'
+    );
+
+    const corsLanRes = await request('GET', '/api/health', null, { Origin: 'http://192.168.11.249:3000' });
+    recordTest(
+      '1. System Health',
+      'Local LAN mobile origin (http://192.168.11.249:3000) allowed by CORS',
+      corsLanRes.status === 200 &&
+        corsLanRes.headers['access-control-allow-origin'] === 'http://192.168.11.249:3000'
+    );
+
     // -------------------------------------------------------------
     // CATEGORY 2: AVAILABILITY & SCHEDULING (Section 3)
     // -------------------------------------------------------------

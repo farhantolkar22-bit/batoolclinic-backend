@@ -18,21 +18,42 @@ if (!Number.isInteger(port) || port <= 0 || port > 65535) {
   process.exit(1);
 }
 
-const nodeEnv = process.env.NODE_ENV || 'development';
+const nodeEnv = String(process.env.NODE_ENV || 'development').trim().toLowerCase();
 const appUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
 const isLocalServer =
   nodeEnv !== 'production' ||
-  /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(appUrl);
+  !appUrl ||
+  /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/i.test(
+    appUrl
+  );
+
+function expandCorsOriginVariants(originList) {
+  const expanded = new Set();
+  for (const raw of originList) {
+    const clean = raw.trim().replace(/\/+$/, '');
+    if (!clean) continue;
+    expanded.add(clean);
+    try {
+      const parsed = new URL(clean);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        const portSuffix = parsed.port ? `:${parsed.port}` : '';
+        if (parsed.hostname.startsWith('www.')) {
+          expanded.add(`${parsed.protocol}//${parsed.hostname.slice(4)}${portSuffix}`);
+        } else if (parsed.hostname.includes('.') && !/^\d+\.\d+\.\d+\.\d+$/.test(parsed.hostname)) {
+          expanded.add(`${parsed.protocol}//www.${parsed.hostname}${portSuffix}`);
+        }
+      }
+    } catch {}
+  }
+  return [...expanded];
+}
 
 const corsOriginRaw = String(process.env.CORS_ORIGIN || '').trim();
 let corsOrigins;
 if (corsOriginRaw === '*' || !corsOriginRaw) {
   corsOrigins = '*';
 } else {
-  const normalized = corsOriginRaw
-    .split(',')
-    .map((origin) => origin.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
+  const normalized = expandCorsOriginVariants(corsOriginRaw.split(','));
 
   if (isLocalServer) {
     for (const localOrigin of ['http://localhost:3000', 'http://127.0.0.1:3000']) {
@@ -44,6 +65,7 @@ if (corsOriginRaw === '*' || !corsOriginRaw) {
 
 module.exports = {
   nodeEnv,
+  isLocalServer,
   port,
   appUrl,
   mongodbUri: String(process.env.MONGODB_URI).trim(),
