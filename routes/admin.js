@@ -51,6 +51,9 @@ function authMiddleware(req, res, next) {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
+    if (decoded?.role !== 'doctor_admin') {
+      return res.status(403).json({ ok: false, error: 'Doctor admin authorization required.' });
+    }
     req.admin = decoded;
     next();
   } catch (err) {
