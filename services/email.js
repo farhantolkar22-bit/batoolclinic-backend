@@ -13,7 +13,7 @@ function setEmailClientForTest(mockClient) {
 function getResendClient() {
   if (testClientOverride) return testClientOverride;
   const apiKey = String(process.env.RESEND_API_KEY || env.resendApiKey || '').trim();
-  if (!apiKey || apiKey === 're_your_resend_api_key') {
+  if (!apiKey || apiKey.startsWith('<') || apiKey.toLowerCase().includes('placeholder')) {
     return null;
   }
   if (!cachedClient || cachedKey !== apiKey) {
