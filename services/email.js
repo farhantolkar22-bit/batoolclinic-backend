@@ -298,67 +298,13 @@ async function sendAppointmentEmails(appointment) {
   return { patientEmail, adminEmail };
 }
 
-function buildOtpEmail({ email, name, otp }) {
-  const { from, replyTo } = getMailConfig();
-  const displayName = name || 'Patient';
-
-  const html = `
-    <div style="font-family: Arial, sans-serif; color: #1f2937; max-width: 560px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden;">
-      <div style="background: #0B2B22; color: #ffffff; padding: 20px 24px;">
-        <h2 style="margin: 0; font-size: 20px;">Batool Clinic &bull; Verification Code</h2>
-        <p style="margin: 6px 0 0; font-size: 13px; color: #DAF1DE;">${escapeHtml(CLINIC.doctor.name)} (${escapeHtml(CLINIC.doctor.qualification)})</p>
-      </div>
-      <div style="padding: 24px; background: #ffffff;">
-        <p style="margin-top: 0;">Hello <strong>${escapeHtml(displayName)}</strong>,</p>
-        <p>Use the 6-digit verification code below to sign in to your Batool Clinic patient account:</p>
-        <div style="margin: 20px 0; padding: 16px; text-align: center; background: #F7FAF8; border: 1px dashed #8EB69B; border-radius: 10px;">
-          <span style="font-family: monospace; font-size: 30px; font-weight: bold; letter-spacing: 8px; color: #0B2B22;">${escapeHtml(otp)}</span>
-        </div>
-        <p style="font-size: 13px; color: #4b5563;">This code expires in <strong>10 minutes</strong>. Do not share this code with anyone.</p>
-        <p style="font-size: 12px; color: #6b7280; margin-bottom: 0;">
-          Need help? Reply to ${escapeHtml(replyTo)} or call ${escapeHtml(CLINIC.contact.phoneDisplay)}.
-        </p>
-      </div>
-    </div>
-  `.trim();
-
-  const text = [
-    `Batool Clinic - Verification Code`,
-    `Hello ${displayName},`,
-    ``,
-    `Your 6-digit verification code is: ${otp}`,
-    `This code expires in 10 minutes.`,
-    ``,
-    `Helpline: ${CLINIC.contact.phoneDisplay} | Email: ${replyTo}`
-  ].join('\n');
-
-  return {
-    from,
-    to: [email],
-    replyTo,
-    subject: `${otp} is your Batool Clinic verification code`,
-    html,
-    text
-  };
-}
-
-async function sendOtpEmail({ email, name, otp }) {
-  if (!email || !otp) {
-    return { ok: false, skipped: true, reason: 'Missing email or OTP' };
-  }
-  const payload = buildOtpEmail({ email, name, otp });
-  return dispatchEmail(payload);
-}
-
 module.exports = {
   getMailConfig,
   buildPatientConfirmationEmail,
   buildAdminNotificationEmail,
-  buildOtpEmail,
   sendPatientConfirmationEmail,
   sendAdminNotificationEmail,
   sendAppointmentEmails,
-  sendOtpEmail,
   setEmailClientForTest,
   createHttpsResendClient
 };

@@ -3,7 +3,6 @@ const mongoose = require('mongoose');
 const appointmentSchema = new mongoose.Schema(
   {
     reference: { type: String, required: true, unique: true, index: true },
-    patientUserId: { type: mongoose.Schema.Types.ObjectId, ref: 'PatientUser', default: null, index: true },
     name: { type: String, required: true, trim: true, maxlength: 80 },
     phone: { type: String, required: true, trim: true, index: true },
     email: { type: String, trim: true, lowercase: true, maxlength: 120, default: '' },

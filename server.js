@@ -7,7 +7,6 @@ const env = require('./config/env');
 const CLINIC = require('./config/clinic');
 const { initDB } = require('./lib/db');
 const publicRoutes = require('./routes/public');
-const patientAuthRoutes = require('./routes/patientAuth');
 const adminRoutes = require('./routes/admin');
 
 const app = express();
@@ -65,9 +64,8 @@ const generalLimiter = rateLimit({
 
 app.use('/api', generalLimiter);
 
-// Public, Patient Auth, and Admin API Routes
+// Public & Admin API Routes
 app.use('/api', publicRoutes);
-app.use('/api/patient', patientAuthRoutes);
 app.use('/api/admin', adminRoutes);
 
 // Root service metadata

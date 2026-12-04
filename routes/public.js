@@ -12,15 +12,12 @@ const {
 } = require('../lib/schedule');
 const {
   BookingError,
-  cleanText,
-  canAccessAppointment,
   createAppointment,
   findByReference,
   cancelByReference,
   takenSlots,
   publicView
 } = require('../lib/booking');
-const { patientAuthMiddleware, patientOrAdminAuthMiddleware } = require('../lib/patientAuth');
 const { getStatus } = require('../lib/db');
 
 const router = express.Router();
@@ -103,15 +100,9 @@ router.get('/slots', async (req, res, next) => {
   }
 });
 
-router.post('/appointments', patientAuthMiddleware, bookingLimiter, async (req, res, next) => {
+router.post('/appointments', bookingLimiter, async (req, res, next) => {
   try {
-    const body = req.body || {};
-    const fallbackEmail = cleanText(body.email, 120).toLowerCase() || req.patient.email;
-    const result = await createAppointment({
-      ...body,
-      email: fallbackEmail,
-      patientUserId: req.patient.id
-    });
+    const result = await createAppointment(req.body || {});
     res.status(201).json({
       ok: true,
       message: 'Appointment successfully confirmed at Batool Clinic.',
@@ -127,24 +118,17 @@ router.post('/appointments', patientAuthMiddleware, bookingLimiter, async (req, 
   }
 });
 
-router.get('/appointments/:reference', patientOrAdminAuthMiddleware, async (req, res, next) => {
+router.get('/appointments/:reference', async (req, res, next) => {
   try {
     const appt = await findByReference(req.params.reference);
     if (!appt) {
       return res.status(404).json({ ok: false, error: 'No appointment found with reference: ' + req.params.reference });
     }
 
-    if (req.patient && !canAccessAppointment(appt, req.patient)) {
-      return res.status(403).json({ ok: false, error: 'You do not have permission to view this appointment.' });
-    }
-
     const inputPhone = String(req.query.phone || '').replace(/\D/g, '').slice(-10);
     const savedPhone = String(appt.phone || '').replace(/\D/g, '').slice(-10);
 
-    if (inputPhone && inputPhone !== savedPhone) {
-      return res.status(403).json({ ok: false, error: 'Mobile number does not match this appointment reference.' });
-    }
-    if (!inputPhone && !req.patient && !req.admin) {
+    if (!inputPhone || inputPhone !== savedPhone) {
       return res.status(403).json({ ok: false, error: 'Mobile number does not match this appointment reference.' });
     }
 
@@ -154,12 +138,9 @@ router.get('/appointments/:reference', patientOrAdminAuthMiddleware, async (req,
   }
 });
 
-router.post('/appointments/:reference/cancel', patientOrAdminAuthMiddleware, async (req, res, next) => {
+router.post('/appointments/:reference/cancel', async (req, res, next) => {
   try {
-    const appt = await cancelByReference(req.params.reference, (req.body || {}).phone, {
-      patient: req.patient || null,
-      isAdmin: Boolean(req.admin)
-    });
+    const appt = await cancelByReference(req.params.reference, (req.body || {}).phone);
     res.json({
       ok: true,
       message: 'Appointment cancelled. The time slot has been reopened for other patients.',

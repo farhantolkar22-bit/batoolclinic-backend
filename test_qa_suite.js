@@ -3,7 +3,6 @@ process.env.QA_SKIP_LIVE_EMAIL = '1';
 const env = require('./config/env');
 const Appointment = require('./models/Appointment');
 const Counter = require('./models/Counter');
-const PatientUser = require('./models/PatientUser');
 const { isMemoryFallback } = require('./lib/db');
 const CLINIC = require('./config/clinic');
 const { nowIST, checkDate, addDays, weekdayOf } = require('./lib/schedule');
@@ -95,11 +94,7 @@ async function runQASuite() {
 
   let createdReference = null;
   const createdRefs = [];
-  const createdPatientEmails = [];
   let testPatientPhone = '9876543210';
-  let patientToken = null;
-  let patientAuthHeader = {};
-  let otherPatientAuthHeader = {};
   let adminToken = null;
   let testDate = null;
   let sundayDate = null;
@@ -176,162 +171,10 @@ async function runQASuite() {
     recordTest('2. Availability', 'Date beyond 30 days advance limit is rejected with 400', futureSlots.status === 400, futureSlots.data?.error);
 
     // -------------------------------------------------------------
-    // CATEGORY 2B: PATIENT AUTHENTICATION & OTP VERIFICATION
-    // -------------------------------------------------------------
-    const unauthBookRes = await request('POST', '/api/appointments', {
-      name: 'Unauthenticated Patient',
-      phone: '9876543210',
-      email: 'unauth@gmail.com',
-      date: testDate,
-      session: 'morning'
-    });
-    recordTest(
-      '2B. Patient Auth',
-      'Booking without patient login returns 401 Unauthorized',
-      unauthBookRes.status === 401
-    );
-
-    const qaPatientEmail = 'zoya.khan.qa@gmail.com';
-    const qaSecret = ['QaPass', Date.now(), Math.random().toString(36).slice(2)].join('!');
-    createdPatientEmails.push(qaPatientEmail);
-
-    const regRes = await request('POST', '/api/patient/register', {
-      name: 'Zoya Fatima Khan',
-      phone: testPatientPhone,
-      email: qaPatientEmail,
-      password: qaSecret
-    });
-    recordTest(
-      '2B. Patient Auth',
-      'Patient registration returns 201 Created & JWT token',
-      regRes.status === 201 && !!regRes.data?.token && regRes.data?.patient?.email === qaPatientEmail
-    );
-
-    const dupRegRes = await request('POST', '/api/patient/register', {
-      name: 'Duplicate Zoya',
-      phone: testPatientPhone,
-      email: qaPatientEmail,
-      password: qaSecret
-    });
-    recordTest(
-      '2B. Patient Auth',
-      'Duplicate patient email registration rejected with 409 Conflict',
-      dupRegRes.status === 409
-    );
-
-    const badPatientLogin = await request('POST', '/api/patient/login', {
-      email: qaPatientEmail,
-      password: ['Wrong', Date.now()].join('_')
-    });
-    recordTest(
-      '2B. Patient Auth',
-      'Patient login with wrong password returns 401',
-      badPatientLogin.status === 401
-    );
-
-    const patientLoginRes = await request('POST', '/api/patient/login', {
-      email: qaPatientEmail,
-      password: qaSecret
-    });
-    recordTest(
-      '2B. Patient Auth',
-      'Patient login with valid email & password returns 200 & token',
-      patientLoginRes.status === 200 && !!patientLoginRes.data?.token
-    );
-
-    if (patientLoginRes.status === 200) {
-      patientToken = patientLoginRes.data.token;
-      patientAuthHeader = { Authorization: `Bearer ${patientToken}` };
-
-      const mePatientRes = await request('GET', '/api/patient/me', null, patientAuthHeader);
-      recordTest(
-        '2B. Patient Auth',
-        'GET /api/patient/me returns logged-in patient profile',
-        mePatientRes.status === 200 && mePatientRes.data?.patient?.email === qaPatientEmail
-      );
-
-      const patientToAdminRes = await request('GET', '/api/admin/appointments', null, patientAuthHeader);
-      recordTest(
-        '2B. Patient Auth',
-        'Patient JWT token rejected on admin route (/api/admin/appointments) with 403',
-        patientToAdminRes.status === 403
-      );
-    }
-
-    // Email OTP request & verify flow (captured via mocked Resend client)
-    const capturedOtps = [];
-    setEmailClientForTest({
-      emails: {
-        send: async (payload) => {
-          capturedOtps.push(payload);
-          return { data: { id: `mock_otp_${capturedOtps.length}` }, error: null };
-        }
-      }
-    });
-    const oldQaSkip = process.env.QA_SKIP_LIVE_EMAIL;
-    process.env.QA_SKIP_LIVE_EMAIL = '0';
-
-    const otpReqRes = await request('POST', '/api/patient/otp/request', {
-      email: qaPatientEmail
-    });
-    process.env.QA_SKIP_LIVE_EMAIL = oldQaSkip;
-    setEmailClientForTest(null);
-
-    const otpMail = capturedOtps[0];
-    const otpMatch = otpMail?.text?.match(/(\d{6})/);
-    const extractedOtp = otpMatch ? otpMatch[1] : '';
-    recordTest(
-      '2B. Patient Auth',
-      'OTP request sends 6-digit code via Resend from no-reply@batoolclinic.in',
-      otpReqRes.status === 200 &&
-        !!otpMail &&
-        otpMail.from.includes('no-reply@batoolclinic.in') &&
-        otpMail.replyTo === 'batool.clinic26@gmail.com' &&
-        /^\d{6}$/.test(extractedOtp)
-    );
-
-    const badOtpRes = await request('POST', '/api/patient/otp/verify', {
-      email: qaPatientEmail,
-      otp: extractedOtp === '000000' ? '111111' : '000000'
-    });
-    recordTest('2B. Patient Auth', 'Wrong 6-digit OTP rejected with 401', badOtpRes.status === 401);
-
-    if (extractedOtp) {
-      const otpVerifyRes = await request('POST', '/api/patient/otp/verify', {
-        email: qaPatientEmail,
-        otp: extractedOtp
-      });
-      recordTest(
-        '2B. Patient Auth',
-        'Valid OTP verification succeeds, verifies email, and returns patient JWT',
-        otpVerifyRes.status === 200 &&
-          otpVerifyRes.data?.patient?.emailVerified === true &&
-          !!otpVerifyRes.data?.token
-      );
-      if (otpVerifyRes.status === 200 && otpVerifyRes.data?.token) {
-        patientToken = otpVerifyRes.data.token;
-        patientAuthHeader = { Authorization: `Bearer ${patientToken}` };
-      }
-    }
-
-    // Secondary patient account to test cross-user IDOR protections
-    const otherEmail = 'other.patient.qa@gmail.com';
-    createdPatientEmails.push(otherEmail);
-    const otherRegRes = await request('POST', '/api/patient/register', {
-      name: 'Other QA Patient',
-      phone: '9876544444',
-      email: otherEmail,
-      password: qaSecret
-    });
-    if (otherRegRes.status === 201 && otherRegRes.data?.token) {
-      otherPatientAuthHeader = { Authorization: `Bearer ${otherRegRes.data.token}` };
-    }
-
-    // -------------------------------------------------------------
     // CATEGORY 3: BOOKING FORM VALIDATION (Section 2 & Test B)
     // -------------------------------------------------------------
     // Empty form
-    const emptyRes = await request('POST', '/api/appointments', {}, patientAuthHeader);
+    const emptyRes = await request('POST', '/api/appointments', {});
     recordTest('3. Form Validation', 'Empty form submission rejected with 400', emptyRes.status === 400, emptyRes.data?.error);
 
     // Missing/Short Name
@@ -340,7 +183,7 @@ async function runQASuite() {
       phone: '9876543210',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Name < 2 characters rejected with 400', shortNameRes.status === 400, shortNameRes.data?.error);
 
     // Invalid phone numbers
@@ -349,7 +192,7 @@ async function runQASuite() {
       phone: 'abcdefghij',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Alphabetic phone number rejected with 400', invalidPhoneLetters.status === 400, invalidPhoneLetters.data?.error);
 
     const invalidPhoneShort = await request('POST', '/api/appointments', {
@@ -357,7 +200,7 @@ async function runQASuite() {
       phone: '98765',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Short phone number (<10 digits) rejected with 400', invalidPhoneShort.status === 400, invalidPhoneShort.data?.error);
 
     const invalidPhonePrefix = await request('POST', '/api/appointments', {
@@ -365,7 +208,7 @@ async function runQASuite() {
       phone: '0123456789',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Invalid prefix phone (starting with 0) rejected with 400', invalidPhonePrefix.status === 400, invalidPhonePrefix.data?.error);
 
     // Invalid Email format
@@ -375,7 +218,7 @@ async function runQASuite() {
       email: 'not-an-email-address',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Malformed email address rejected with 400', invalidEmailRes.status === 400, invalidEmailRes.data?.error);
 
     // Invalid Age
@@ -385,7 +228,7 @@ async function runQASuite() {
       age: 180,
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Age > 120 rejected with 400', invalidAgeRes.status === 400, invalidAgeRes.data?.error);
 
     // Past date appointment attempt
@@ -394,7 +237,7 @@ async function runQASuite() {
       phone: '9876543210',
       date: '2021-05-10',
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Booking for past date rejected with 400', pastApptRes.status === 400, pastApptRes.data?.error);
 
     // Sunday Morning appointment attempt rejected (Evening only on Sundays)
@@ -403,7 +246,7 @@ async function runQASuite() {
       phone: '9876543210',
       date: sundayDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Morning booking on Sunday rejected with 400 (Evening only)', sundayMorningRes.status === 400, sundayMorningRes.data?.error);
 
     // Reject out-of-hours time slots (afternoon break, old 4:00 PM, after 9:00 PM, before 9:30 AM)
@@ -413,7 +256,7 @@ async function runQASuite() {
       date: testDate,
       session: 'evening',
       startTime: '16:00'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Booking before 4:30 PM Evening opening (16:00) rejected with 400', breakSlotRes.status === 400, breakSlotRes.data?.error);
 
     const lateSlotRes = await request('POST', '/api/appointments', {
@@ -422,7 +265,7 @@ async function runQASuite() {
       date: testDate,
       session: 'evening',
       startTime: '21:00'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Booking at or past 9:00 PM closing (21:00) rejected with 400', lateSlotRes.status === 400, lateSlotRes.data?.error);
 
     // Honeypot spam bot detection
@@ -432,11 +275,11 @@ async function runQASuite() {
       date: testDate,
       session: 'morning',
       website_hp: 'http://malicious-bot-link.com'
-    }, patientAuthHeader);
+    });
     recordTest('3. Form Validation', 'Honeypot bot submission trapped and rejected with 400', botRes.status === 400, botRes.data?.error);
 
     // -------------------------------------------------------------
-    // CATEGORY 4: CUSTOMER BOOKING FLOW & CREATION (Section 1 & Test A)
+    // CATEGORY 4: CUSTOMER BOOKING FLOW & CREATION (No patient login required)
     // -------------------------------------------------------------
     const validBooking = await request('POST', '/api/appointments', {
       name: 'Zoya Fatima Khan',
@@ -447,10 +290,10 @@ async function runQASuite() {
       reason: 'Persistent dry cough and mild viral fever',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
 
     const isBookingSuccess = validBooking.status === 201 && validBooking.data.ok === true;
-    recordTest('4. Booking Creation', 'Valid booking creates appointment with HTTP 201 Created', isBookingSuccess);
+    recordTest('4. Booking Creation', 'Direct patient booking without login succeeds with HTTP 201 Created', isBookingSuccess);
 
     if (isBookingSuccess) {
       createdReference = validBooking.data.appointment.reference;
@@ -459,15 +302,6 @@ async function runQASuite() {
       recordTest('4. Booking Creation', 'Assigns daily token number >= 1', validBooking.data.appointment.tokenNumber >= 1, `Token #${validBooking.data.appointment.tokenNumber}`);
       recordTest('4. Booking Creation', 'Initial appointment status is "booked"', validBooking.data.appointment.status === 'booked');
       recordTest('4. Booking Creation', 'Preferred session recorded correctly as "morning"', validBooking.data.appointment.session === 'morning');
-
-      const myApptsRes = await request('GET', '/api/patient/appointments', null, patientAuthHeader);
-      recordTest(
-        '4. Booking Creation',
-        'GET /api/patient/appointments returns logged-in patient bookings',
-        myApptsRes.status === 200 &&
-          Array.isArray(myApptsRes.data?.appointments) &&
-          myApptsRes.data.appointments.some((a) => a.reference === createdReference)
-      );
     }
 
     // Double Booking / Queue Token Increment (Test C)
@@ -479,7 +313,7 @@ async function runQASuite() {
       reason: 'Blood pressure routine checkup',
       date: testDate,
       session: 'morning'
-    }, patientAuthHeader);
+    });
 
     recordTest('4. Booking Creation', 'Second booking on same date/session succeeds (queue model)', secondBooking.status === 201);
     if (secondBooking.status === 201 && validBooking.status === 201) {
@@ -497,7 +331,7 @@ async function runQASuite() {
       reason: 'Sunday evening checkup',
       date: sundayDate,
       session: 'evening'
-    }, patientAuthHeader);
+    });
     recordTest(
       '4. Booking Creation',
       'Sunday Evening OPD booking succeeds with HTTP 201 (16:30 - 21:00)',
@@ -518,7 +352,7 @@ async function runQASuite() {
       date: testDate,
       session: 'evening',
       startTime: '20:45'
-    }, patientAuthHeader);
+    });
     recordTest(
       '4. Booking Creation',
       'Last evening slot (20:45 - 21:00) succeeds within 9:00 PM closing time',
@@ -605,29 +439,23 @@ async function runQASuite() {
     );
 
     // -------------------------------------------------------------
-    // CATEGORY 6: UNAUTHORIZED ACCESS & PRIVACY (Section 8 & Test D)
+    // CATEGORY 6: PHONE VERIFICATION & PRIVACY (Section 8 & Test D)
     // -------------------------------------------------------------
     if (createdReference) {
-      const unauthView = await request('GET', `/api/appointments/${createdReference}?phone=${testPatientPhone}`);
-      recordTest('6. Security & Privacy', 'Unauthenticated appointment lookup returns 401 Unauthorized', unauthView.status === 401);
-
-      const otherUserView = await request('GET', `/api/appointments/${createdReference}?phone=${testPatientPhone}`, null, otherPatientAuthHeader);
-      recordTest('6. Security & Privacy', 'Cross-user appointment lookup blocked with 403 Forbidden (IDOR check)', otherUserView.status === 403);
+      const missingPhoneView = await request('GET', `/api/appointments/${createdReference}`);
+      recordTest('6. Security & Privacy', 'Appointment lookup without phone returns 403 Forbidden', missingPhoneView.status === 403);
 
       // 1. Fetching appointment with wrong phone number
-      const wrongPhoneFetch = await request('GET', `/api/appointments/${createdReference}?phone=9999999999`, null, patientAuthHeader);
+      const wrongPhoneFetch = await request('GET', `/api/appointments/${createdReference}?phone=9999999999`);
       recordTest('6. Security & Privacy', 'Patient record access with wrong phone number returns 403 Forbidden', wrongPhoneFetch.status === 403, wrongPhoneFetch.data?.error);
 
       // 2. Fetching appointment with correct phone number
-      const correctPhoneFetch = await request('GET', `/api/appointments/${createdReference}?phone=${testPatientPhone}`, null, patientAuthHeader);
-      recordTest('6. Security & Privacy', 'Patient record access with owner token & correct phone returns 200 OK', correctPhoneFetch.status === 200 && correctPhoneFetch.data?.appointment?.reference === createdReference);
+      const correctPhoneFetch = await request('GET', `/api/appointments/${createdReference}?phone=${testPatientPhone}`);
+      recordTest('6. Security & Privacy', 'Patient record access with correct phone returns 200 OK', correctPhoneFetch.status === 200 && correctPhoneFetch.data?.appointment?.reference === createdReference);
       recordTest('6. Security & Privacy', 'Public view does not expose internal database IDs', !correctPhoneFetch.data?.appointment?._id);
 
-      const otherUserCancel = await request('POST', `/api/appointments/${createdReference}/cancel`, { phone: testPatientPhone }, otherPatientAuthHeader);
-      recordTest('6. Security & Privacy', 'Cross-user appointment cancellation blocked with 403 Forbidden', otherUserCancel.status === 403);
-
       // 3. Attempting cancellation with wrong phone number
-      const wrongPhoneCancel = await request('POST', `/api/appointments/${createdReference}/cancel`, { phone: '9999999999' }, patientAuthHeader);
+      const wrongPhoneCancel = await request('POST', `/api/appointments/${createdReference}/cancel`, { phone: '9999999999' });
       recordTest('6. Security & Privacy', 'Cancellation attempt with wrong phone returns 403 Forbidden', wrongPhoneCancel.status === 403, wrongPhoneCancel.data?.error);
     }
 
@@ -823,6 +651,33 @@ async function runQASuite() {
           page2Res.data?.pagination?.hasPrevPage === true &&
           noOverlap
       );
+
+      // 12. Admin Delete Appointment
+      const deleteTargetRes = await request(
+        'POST',
+        '/api/admin/appointments',
+        {
+          name: 'Delete Target Patient',
+          phone: '9876588888',
+          session: 'morning',
+          date: testDate,
+          reason: 'QA delete verification'
+        },
+        authHeader
+      );
+      if (deleteTargetRes.status === 201 && deleteTargetRes.data?.appointment?.id) {
+        const delId = deleteTargetRes.data.appointment.id;
+        const delRef = deleteTargetRes.data.appointment.reference;
+
+        const unauthDeleteRes = await request('DELETE', `/api/admin/appointments/${delId}`);
+        recordTest('7. Admin Management', 'Deleting appointment without admin token returns 401', unauthDeleteRes.status === 401);
+
+        const adminDeleteRes = await request('DELETE', `/api/admin/appointments/${delId}`, null, authHeader);
+        recordTest('7. Admin Management', 'Admin deletes appointment permanently with 200 OK', adminDeleteRes.status === 200 && adminDeleteRes.data?.ok === true);
+
+        const fetchAfterDelete = await request('GET', `/api/appointments/${delRef}?phone=9876588888`);
+        recordTest('7. Admin Management', 'Deleted appointment is no longer accessible (404)', fetchAfterDelete.status === 404);
+      }
     }
 
     // -------------------------------------------------------------
@@ -835,20 +690,20 @@ async function runQASuite() {
       date: testDate,
       session: 'evening',
       reason: 'To be cancelled'
-    }, patientAuthHeader);
+    });
 
     if (cancelTarget.status === 201) {
       const cancelRef = cancelTarget.data.appointment.reference;
       createdRefs.push(cancelRef);
       const cancelExec = await request('POST', `/api/appointments/${cancelRef}/cancel`, {
         phone: '9876511111'
-      }, patientAuthHeader);
+      });
       recordTest('8. Cancellation', 'Patient successfully cancels their booking with matching phone', cancelExec.status === 200 && cancelExec.data.appointment.status === 'cancelled');
 
       // Attempt to cancel again
       const repeatCancel = await request('POST', `/api/appointments/${cancelRef}/cancel`, {
         phone: '9876511111'
-      }, patientAuthHeader);
+      });
       recordTest('8. Cancellation', 'Repeat cancellation attempt on already cancelled booking returns 409 Conflict', repeatCancel.status === 409);
     }
 
@@ -862,12 +717,12 @@ async function runQASuite() {
       date: testDate,
       session: 'morning',
       reason: '<img src=x onerror=alert(1)>Emergency'
-    }, patientAuthHeader);
+    });
     recordTest('9. Security & Injection', 'XSS payload handled cleanly without code execution', xssPayload.status === 201 && !xssPayload.data.appointment.name.includes('<script>'));
     if (xssPayload.status === 201) createdRefs.push(xssPayload.data.appointment.reference);
 
     // Test NoSQL injection attempt in reference
-    const nosqlRes = await request('GET', '/api/appointments/{"$gt":""}?phone=9876543210', null, patientAuthHeader);
+    const nosqlRes = await request('GET', '/api/appointments/{"$gt":""}?phone=9876543210');
     recordTest('9. Security & Injection', 'NoSQL injection in URL parameter rejected or returns 404', nosqlRes.status === 404 || nosqlRes.status === 400);
 
     // -------------------------------------------------------------
@@ -880,14 +735,9 @@ async function runQASuite() {
     console.error('Fatal Test Runner Error:', err);
   } finally {
     // Clean up only the isolated QA test documents created during this run
-    if (!isMemoryFallback() && (createdRefs.length > 0 || createdPatientEmails.length > 0)) {
+    if (!isMemoryFallback() && createdRefs.length > 0) {
       try {
-        if (createdRefs.length > 0) {
-          await Appointment.deleteMany({ reference: { $in: createdRefs } });
-        }
-        if (createdPatientEmails.length > 0) {
-          await PatientUser.deleteMany({ email: { $in: createdPatientEmails } });
-        }
+        await Appointment.deleteMany({ reference: { $in: createdRefs } });
         const counterDatesToCheck = [...new Set([testDate, sundayDate].filter(Boolean))];
         for (const d of counterDatesToCheck) {
           const remaining = await Appointment.countDocuments({ date: d });
@@ -904,7 +754,7 @@ async function runQASuite() {
             );
           }
         }
-        console.log(`🧹 Cleaned up ${createdRefs.length} QA bookings & ${createdPatientEmails.length} QA patient users from MongoDB Atlas.`);
+        console.log(`🧹 Cleaned up ${createdRefs.length} isolated QA bookings from MongoDB Atlas.`);
       } catch (cleanErr) {
         console.warn('⚠️ Test cleanup warning:', cleanErr.message);
       }

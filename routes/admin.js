@@ -296,6 +296,57 @@ router.patch('/appointments/:id', authMiddleware, async (req, res, next) => {
 });
 
 /**
+ * Delete appointment permanently
+ */
+router.delete('/appointments/:id', authMiddleware, async (req, res, next) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) {
+      return res.status(400).json({ ok: false, error: 'Appointment ID is required.' });
+    }
+
+    if (isMemoryFallback()) {
+      let deletedKey = null;
+      let deletedAppt = null;
+      for (const [key, appt] of memoryStore.appointments.entries()) {
+        if (String(appt._id) === id || appt.reference === id) {
+          deletedKey = key;
+          deletedAppt = appt;
+          break;
+        }
+      }
+      if (!deletedKey) {
+        return res.status(404).json({ ok: false, error: 'Appointment not found.' });
+      }
+      memoryStore.appointments.delete(deletedKey);
+      return res.json({
+        ok: true,
+        message: 'Appointment deleted permanently.',
+        deletedId: String(deletedAppt._id || deletedAppt.reference),
+        reference: deletedAppt.reference
+      });
+    }
+
+    const deleted = mongoose.isValidObjectId(id)
+      ? await Appointment.findByIdAndDelete(id).lean()
+      : await Appointment.findOneAndDelete({ reference: id.toUpperCase() }).lean();
+
+    if (!deleted) {
+      return res.status(404).json({ ok: false, error: 'Appointment not found in database.' });
+    }
+
+    res.json({
+      ok: true,
+      message: 'Appointment deleted permanently.',
+      deletedId: String(deleted._id),
+      reference: deleted.reference
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
  * Add Walk-In Patient Appointment from Desk
  */
 router.post('/appointments', authMiddleware, async (req, res, next) => {
