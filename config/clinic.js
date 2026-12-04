@@ -39,8 +39,10 @@ module.exports = {
 
   mapCoordinates: {
     query: 'Batool Clinic, Gandhi Chowk, Nagothane, Maharashtra 402106',
-    embedUrl: 'https://maps.google.com/maps?q=Gandhi+Chowk,+Nagothane,+Maharashtra+402106&t=&z=15&ie=UTF8&iwloc=&output=embed',
-    directLink: 'https://www.google.com/maps/search/?api=1&query=Batool+Clinic+Gandhi+Chowk+Nagothane+Raigad+402106'
+    latitude: 18.5438683,
+    longitude: 73.1350624,
+    embedUrl: 'https://maps.google.com/maps?cid=13232289137251543513&z=17&output=embed',
+    directLink: 'https://maps.app.goo.gl/cUfenABsusq3E81y7'
   },
 
   timezone: 'Asia/Kolkata',

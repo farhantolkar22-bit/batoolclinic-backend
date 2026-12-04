@@ -113,6 +113,13 @@ async function runQASuite() {
     recordTest('1. System Health', 'Public clinic email updated to batool.clinic26@gmail.com', config.data?.clinic?.contact?.email === 'batool.clinic26@gmail.com', config.data?.clinic?.contact?.email);
     const evCfg = (config.data?.booking?.sessions || []).find((s) => s.id === 'evening');
     recordTest('1. System Health', 'Evening OPD config updated to 16:30 - 21:00 (4:30 PM - 9:00 PM)', evCfg?.start === '16:30' && evCfg?.end === '21:00');
+    recordTest(
+      '1. System Health',
+      'Exact clinic Google Maps coordinates & link configured',
+      config.data?.clinic?.mapCoordinates?.directLink === 'https://maps.app.goo.gl/cUfenABsusq3E81y7' &&
+        config.data?.clinic?.mapCoordinates?.latitude === 18.5438683 &&
+        config.data?.clinic?.mapCoordinates?.longitude === 73.1350624
+    );
 
     const corsLocalPortRes = await request('GET', '/api/health', null, { Origin: 'http://localhost:3001' });
     recordTest(
