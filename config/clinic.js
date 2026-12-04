@@ -47,18 +47,18 @@ module.exports = {
 
   timezone: 'Asia/Kolkata',
 
-  // 15-minute consultation slots (Mon-Sat: 18 morning + 18 evening = 36 slots/day; Sun: 18 evening slots)
+  // 15-minute consultation slots (Mon-Sun except Fri: 18 morning + 18 evening = 36 slots/day; Fri: 18 evening slots)
   slotMinutes: 15,
 
-  // OPD Sessions (Morning Mon-Sat only; Evening Mon-Sun open):
+  // OPD Sessions (Morning Mon-Sun except Friday; Evening Mon-Sun open):
   sessions: [
-    { id: 'morning', label: 'Morning OPD', start: '09:30', end: '14:00', weekdays: [1, 2, 3, 4, 5, 6] },
+    { id: 'morning', label: 'Morning OPD', start: '09:30', end: '14:00', weekdays: [0, 1, 2, 3, 4, 6] },
     { id: 'evening', label: 'Evening OPD', start: '16:30', end: '21:00', weekdays: [0, 1, 2, 3, 4, 5, 6] }
   ],
 
   lunchBreak: { start: '14:00', end: '16:30', label: 'Afternoon Break (Clinic Closed)' },
 
-  // Open 7 days a week (Sunday Evening OPD only: 4:30 PM - 9:00 PM)
+  // Open 7 days a week (Friday Evening OPD only: 4:30 PM - 9:00 PM)
   closedWeekdays: [],
 
   maxAdvanceDays: 30,

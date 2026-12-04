@@ -67,20 +67,20 @@ function request(method, path, body = null, headers = {}) {
 function getNextValidDate(offsetDays = 1) {
   const now = nowIST();
   let candidate = addDays(now.dateISO, offsetDays);
-  // If Sunday (0), move to Monday (+1)
-  if (weekdayOf(candidate) === 0) {
+  // If Friday (5), move to Saturday (+1)
+  if (weekdayOf(candidate) === 5) {
     candidate = addDays(candidate, 1);
   }
   return candidate;
 }
 
-function getNextSunday() {
+function getNextWeekday(targetDay) {
   const now = nowIST();
   for (let i = 1; i <= 7; i++) {
     const candidate = addDays(now.dateISO, i);
-    if (weekdayOf(candidate) === 0) return candidate;
+    if (weekdayOf(candidate) === targetDay) return candidate;
   }
-  return addDays(now.dateISO, 3);
+  return addDays(now.dateISO, 1);
 }
 
 async function runQASuite() {
@@ -97,6 +97,7 @@ async function runQASuite() {
   let testPatientPhone = '9876543210';
   let adminToken = null;
   let testDate = null;
+  let fridayDate = null;
   let sundayDate = null;
 
   try {
@@ -143,8 +144,8 @@ async function runQASuite() {
     testDate = getNextValidDate(1);
     const slotsRes = await request('GET', `/api/slots?date=${testDate}`);
     recordTest('2. Availability', `GET /api/slots for valid date (${testDate}) returns 200`, slotsRes.status === 200 && slotsRes.data.ok === true);
-    recordTest('2. Availability', 'Returns 36 total daily consultation slots (Mon-Sat)', slotsRes.data?.totalCount === 36);
-    recordTest('2. Availability', 'Includes morning & evening OPD sessions (Mon-Sat)', Array.isArray(slotsRes.data?.sessions) && slotsRes.data.sessions.length === 2);
+    recordTest('2. Availability', 'Returns 36 total daily consultation slots (Mon-Sun excl. Fri)', slotsRes.data?.totalCount === 36);
+    recordTest('2. Availability', 'Includes morning & evening OPD sessions', Array.isArray(slotsRes.data?.sessions) && slotsRes.data.sessions.length === 2);
     recordTest('2. Availability', 'Identifies afternoon break 2:00 PM - 4:30 PM', slotsRes.data?.lunchBreak?.start === '14:00' && slotsRes.data?.lunchBreak?.end === '16:30');
     const evSlots = (slotsRes.data?.slots || []).filter((s) => s.session === 'evening');
     recordTest(
@@ -153,19 +154,30 @@ async function runQASuite() {
       evSlots.length === 18 && evSlots[0]?.start === '16:30' && evSlots[evSlots.length - 1]?.start === '20:45' && evSlots[evSlots.length - 1]?.end === '21:00'
     );
 
-    // Sunday Open (Evening OPD only: 4:30 PM - 9:00 PM)
-    sundayDate = getNextSunday();
-    const sundaySlots = await request('GET', `/api/slots?date=${sundayDate}`);
-    const sundayList = sundaySlots.data?.slots || [];
+    // Friday Open (Evening OPD only: 4:30 PM - 9:00 PM) & Sunday Full Day (Morning + Evening = 36 slots)
+    fridayDate = getNextWeekday(5);
+    const fridaySlots = await request('GET', `/api/slots?date=${fridayDate}`);
+    const fridayList = fridaySlots.data?.slots || [];
     recordTest(
       '2. Availability',
-      `Sunday (${sundayDate}) is OPEN with 18 Evening OPD slots (4:30 PM - 9:00 PM)`,
+      `Friday (${fridayDate}) is OPEN with 18 Evening OPD slots (4:30 PM - 9:00 PM)`,
+      fridaySlots.status === 200 &&
+        fridaySlots.data?.isFriday === true &&
+        fridaySlots.data?.totalCount === 18 &&
+        fridayList.every((s) => s.session === 'evening') &&
+        fridayList[0]?.start === '16:30' &&
+        fridayList[fridayList.length - 1]?.end === '21:00'
+    );
+
+    sundayDate = getNextWeekday(0);
+    const sundaySlots = await request('GET', `/api/slots?date=${sundayDate}`);
+    recordTest(
+      '2. Availability',
+      `Sunday (${sundayDate}) is OPEN full day with 36 slots (Morning + Evening)`,
       sundaySlots.status === 200 &&
-        sundaySlots.data?.isSunday === true &&
-        sundaySlots.data?.totalCount === 18 &&
-        sundayList.every((s) => s.session === 'evening') &&
-        sundayList[0]?.start === '16:30' &&
-        sundayList[sundayList.length - 1]?.end === '21:00'
+        sundaySlots.data?.totalCount === 36 &&
+        Array.isArray(sundaySlots.data?.sessions) &&
+        sundaySlots.data.sessions.length === 2
     );
 
     // Past date rejection
@@ -247,14 +259,14 @@ async function runQASuite() {
     });
     recordTest('3. Form Validation', 'Booking for past date rejected with 400', pastApptRes.status === 400, pastApptRes.data?.error);
 
-    // Sunday Morning appointment attempt rejected (Evening only on Sundays)
-    const sundayMorningRes = await request('POST', '/api/appointments', {
+    // Friday Morning appointment attempt rejected (Evening only on Fridays)
+    const fridayMorningRes = await request('POST', '/api/appointments', {
       name: 'Test Patient',
       phone: '9876543210',
-      date: sundayDate,
+      date: fridayDate,
       session: 'morning'
     });
-    recordTest('3. Form Validation', 'Morning booking on Sunday rejected with 400 (Evening only)', sundayMorningRes.status === 400, sundayMorningRes.data?.error);
+    recordTest('3. Form Validation', 'Morning booking on Friday rejected with 400 (Evening only)', fridayMorningRes.status === 400, fridayMorningRes.data?.error);
 
     // Reject out-of-hours time slots (afternoon break, old 4:00 PM, after 9:00 PM, before 9:30 AM)
     const breakSlotRes = await request('POST', '/api/appointments', {
@@ -330,25 +342,43 @@ async function runQASuite() {
       recordTest('4. Booking Creation', 'Queue token increments sequentially', token2 > token1, `Token #${token1} -> #${token2}`);
     }
 
-    // Sunday Evening OPD booking + Last valid evening slot (20:45 -> 21:00)
-    const sundayEveningBooking = await request('POST', '/api/appointments', {
-      name: 'Sunday Evening Patient',
+    // Friday Evening OPD booking + Sunday Morning booking + Last valid evening slot (20:45 -> 21:00)
+    const fridayEveningBooking = await request('POST', '/api/appointments', {
+      name: 'Friday Evening Patient',
       phone: '9876501111',
-      email: 'sunday.patient.qa@gmail.com',
-      reason: 'Sunday evening checkup',
-      date: sundayDate,
+      email: 'friday.patient.qa@gmail.com',
+      reason: 'Friday evening checkup',
+      date: fridayDate,
       session: 'evening'
     });
     recordTest(
       '4. Booking Creation',
-      'Sunday Evening OPD booking succeeds with HTTP 201 (16:30 - 21:00)',
-      sundayEveningBooking.status === 201 &&
-        sundayEveningBooking.data?.appointment?.session === 'evening' &&
-        sundayEveningBooking.data?.appointment?.startTime === '16:30' &&
-        sundayEveningBooking.data?.appointment?.endTime === '21:00'
+      'Friday Evening OPD booking succeeds with HTTP 201 (16:30 - 21:00)',
+      fridayEveningBooking.status === 201 &&
+        fridayEveningBooking.data?.appointment?.session === 'evening' &&
+        fridayEveningBooking.data?.appointment?.startTime === '16:30' &&
+        fridayEveningBooking.data?.appointment?.endTime === '21:00'
     );
-    if (sundayEveningBooking.status === 201) {
-      createdRefs.push(sundayEveningBooking.data.appointment.reference);
+    if (fridayEveningBooking.status === 201) {
+      createdRefs.push(fridayEveningBooking.data.appointment.reference);
+    }
+
+    const sundayMorningBooking = await request('POST', '/api/appointments', {
+      name: 'Sunday Morning Patient',
+      phone: '9876503333',
+      reason: 'Sunday morning checkup',
+      date: sundayDate,
+      session: 'morning'
+    });
+    recordTest(
+      '4. Booking Creation',
+      'Sunday Morning OPD booking succeeds with HTTP 201 (09:30 - 14:00)',
+      sundayMorningBooking.status === 201 &&
+        sundayMorningBooking.data?.appointment?.session === 'morning' &&
+        sundayMorningBooking.data?.appointment?.startTime === '09:30'
+    );
+    if (sundayMorningBooking.status === 201) {
+      createdRefs.push(sundayMorningBooking.data.appointment.reference);
     }
 
     const lastSlotBooking = await request('POST', '/api/appointments', {
@@ -745,7 +775,7 @@ async function runQASuite() {
     if (!isMemoryFallback() && createdRefs.length > 0) {
       try {
         await Appointment.deleteMany({ reference: { $in: createdRefs } });
-        const counterDatesToCheck = [...new Set([testDate, sundayDate].filter(Boolean))];
+        const counterDatesToCheck = [...new Set([testDate, fridayDate, sundayDate].filter(Boolean))];
         for (const d of counterDatesToCheck) {
           const remaining = await Appointment.countDocuments({ date: d });
           if (remaining === 0) {

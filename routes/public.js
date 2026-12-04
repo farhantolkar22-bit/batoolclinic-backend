@@ -82,15 +82,15 @@ router.get('/slots', async (req, res, next) => {
     const taken = await takenSlots(date);
     const slots = availabilityFor(date, taken);
     const sessionsForDate = getSessionsForDate(date);
-    const isSunday = weekdayOf(date) === 0;
+    const isFriday = weekdayOf(date) === 5;
 
     res.json({
       ok: true,
       date,
-      isSunday,
+      isFriday,
       slotMinutes: CLINIC.slotMinutes,
       sessions: sessionsForDate,
-      lunchBreak: isSunday ? null : CLINIC.lunchBreak,
+      lunchBreak: isFriday ? null : CLINIC.lunchBreak,
       slots,
       availableCount: slots.filter((s) => s.available).length,
       totalCount: slots.length
