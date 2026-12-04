@@ -138,6 +138,35 @@ async function runQASuite() {
         corsLanRes.headers['access-control-allow-origin'] === 'http://192.168.11.249:3000'
     );
 
+    const corsProdApexRes = await request('GET', '/api/health', null, { Origin: 'https://batoolclinic.in' });
+    recordTest(
+      '1. System Health',
+      'Production domain https://batoolclinic.in allowed by CORS',
+      corsProdApexRes.status === 200 &&
+        corsProdApexRes.headers['access-control-allow-origin'] === 'https://batoolclinic.in'
+    );
+
+    const corsProdPreflight = await request('OPTIONS', '/api/appointments', null, {
+      Origin: 'https://batoolclinic.in',
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type'
+    });
+    recordTest(
+      '1. System Health',
+      'Production OPTIONS preflight on /api/appointments returns 204 with CORS headers',
+      corsProdPreflight.status === 204 &&
+        corsProdPreflight.headers['access-control-allow-origin'] === 'https://batoolclinic.in'
+    );
+
+    const corsBlockedRes = await request('GET', '/api/health', null, {
+      Origin: 'https://untrusted-site.example'
+    });
+    recordTest(
+      '1. System Health',
+      'Untrusted third-party origin still blocked by CORS with 403',
+      corsBlockedRes.status === 403
+    );
+
     // -------------------------------------------------------------
     // CATEGORY 2: AVAILABILITY & SCHEDULING (Section 3)
     // -------------------------------------------------------------

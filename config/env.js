@@ -48,12 +48,33 @@ function expandCorsOriginVariants(originList) {
   return [...expanded];
 }
 
+const OFFICIAL_CLINIC_ORIGINS = [
+  'https://batoolclinic.in',
+  'https://www.batoolclinic.in'
+];
+
+function deriveFrontendOriginsFromAppUrl(rawAppUrl) {
+  try {
+    const parsed = new URL(rawAppUrl);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname.startsWith('api.')) {
+      const rootHost = parsed.hostname.slice(4);
+      return [`https://${rootHost}`, `https://www.${rootHost}`];
+    }
+  } catch {}
+  return [];
+}
+
 const corsOriginRaw = String(process.env.CORS_ORIGIN || '').trim();
 let corsOrigins;
 if (corsOriginRaw === '*' || !corsOriginRaw) {
   corsOrigins = '*';
 } else {
-  const normalized = expandCorsOriginVariants(corsOriginRaw.split(','));
+  const seedOrigins = [
+    ...corsOriginRaw.split(','),
+    ...OFFICIAL_CLINIC_ORIGINS,
+    ...deriveFrontendOriginsFromAppUrl(appUrl)
+  ];
+  const normalized = expandCorsOriginVariants(seedOrigins);
 
   if (isLocalServer) {
     for (const localOrigin of ['http://localhost:3000', 'http://127.0.0.1:3000']) {
